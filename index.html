@@ -228,7 +228,7 @@ input[type=range]{accent-color:#8f7fe0;width:100%}
 <script>
 "use strict";
 /* ================= STORE ================= */
-const DB_KEY="domsovet_v1", SES_KEY="domsovet_session";
+const DB_KEY="domsovet_v2", SES_KEY="domsovet_session";
 const HOUSE_ID="house-15";
 let DB=null, ME=null;
 const $=(s,r=document)=>r.querySelector(s);
@@ -246,7 +246,28 @@ function sesSet(v){try{sessionStorage.setItem(SES_KEY,v);}catch(e){}}
 function sesDel(){try{sesDel();}catch(e){}}
 function userById(id){return DB.users.find(u=>u.id===id);}
 function userName(id){const u=userById(id);return u?u.name:"Пользователь";}
-function residents(){return DB.users.filter(u=>u.role==="resident");}
+function residents(){
+  let list=DB.users.filter(u=>u.role==="resident");
+  const hid=curHouseId(true);
+  if(hid)list=list.filter(u=>u.houseId===hid);
+  return list;
+}
+function isDeputy(){return ME&&ME.role==="deputy";}
+function isContractor(){return ME&&ME.role==="contractor";}
+function isSys(){return ME&&ME.role==="sysadmin";}
+function canModerate(){return isChair()||isDeputy();}
+function curHouseId(forResidents){
+  if(typeof UI!=="undefined"&&UI&&UI.house)return UI.house;
+  if(ME&&ME.houseId&&ME.houseId!=="platform")return ME.houseId;
+  return forResidents?null:HOUSE_ID;
+}
+function inHouse(o){return !o.houseId||o.houseId===curHouseId();}
+function flatStructure(u){
+  if(!u||u.flat==null)return "—";
+  const ent=u.entrance||(u.flat<=10?1:2);
+  const fl=u.floor||(Math.floor(((u.flat-1)%10)/2)+1);
+  return `Подъезд ${ent} · этаж ${fl}${u.area?` · ${u.area} м²`:""}`;
+}
 function isChair(){return ME&&ME.role==="chair";}
 function notify(userId,text,kind,refId){DB.notifs.unshift({id:uid("ntf"),userId,text,ts:now(),read:false,kind:kind||"info",refId:refId||null,houseId:HOUSE_ID});}
 function notifyAll(text,kind,refId,exceptId){DB.users.filter(u=>u.houseId===HOUSE_ID&&u.id!==exceptId).forEach(u=>notify(u.id,text,kind,refId));}
@@ -278,15 +299,23 @@ function seedDB(){
     ["Юлия Андреевна Попова","поддерживает инициативы","medium",["дети","двор"],3],
     ["Олег Викторович Макаров","нейтрален","low",["лифт","подъезд"],12]
   ];
-  const users=[chair,...people.map((p,i)=>({
+  const deputy={id:"u-dep",houseId:HOUSE_ID,role:"deputy",name:"Ольга Дмитриевна Санина",flat:null,phone:"+7 (916) 555-15-02",email:"sanina.ds15@demo.local",password:"zam15",stance:"—",activity:"high",interests:["обращения","подрядчики"],lastActiveDays:0,registered:true,note:"Заместитель председателя."};
+  const contractorUser={id:"u-ctr1",houseId:HOUSE_ID,role:"contractor",name:"Диспетчер ООО «Подъём»",flat:null,phone:"+7 (495) 204-15-15",email:"dispatch@podem.demo",password:"podr15",contractorId:"ct-lift",stance:"—",activity:"high",interests:[],lastActiveDays:0,registered:true,note:"Подрядчик: лифты."};
+  const sysUser={id:"u-admin",houseId:"platform",role:"sysadmin",name:"Администратор платформы",flat:null,phone:"—",email:"admin@domsovet.demo",password:"admin15",stance:"—",activity:"high",interests:[],lastActiveDays:0,registered:true,note:"Системный администратор SaaS-платформы (демо)."};
+  const users=[chair,deputy,contractorUser,sysUser,...people.map((p,i)=>({
     id:"u-kv"+(i+1),houseId:HOUSE_ID,role:"resident",name:p[0],flat:i+1,
+    entrance:i<10?1:2,floor:Math.floor((i%10)/2)+1,area:36+((i*7)%42),isOwner:![4,11].includes(i),isRepresentative:[4,11].includes(i),
     phone:"+7 (9"+String(10+(i%8))+"0) "+String(200+i*7).slice(0,3)+"-"+String(10+i).padStart(2,"0")+"-"+String(20+i),
     email:"kv"+(i+1)+".ds15@demo.local",password:"1234",
     stance:p[1],activity:p[2],interests:p[3],lastActiveDays:p[4],registered:true,
     note:i===0?"Просила доступную среду у входа.":(i===7?"Противится любым дополнительным сборам.":"")
   }))];
   const U=id=>users.find(u=>u.id===id);
-  function mkAgenda(o){return Object.assign({houseId:HOUSE_ID,comments:[],votes:[],options:["Поддерживаю","Не поддерживаю","Воздержался"],type:"foragainst"},o);}
+  function mkAgenda(o){
+    const a=Object.assign({houseId:HOUSE_ID,comments:[],votes:[],options:["Поддерживаю","Не поддерживаю","Воздержался"],type:"foragainst",audience:"Все жители",voteKind:"opinion",reason:"",solution:"",estimate:null,discussionEndsAt:null},o);
+    if(!a.history)a.history=[{ts:a.createdAt,by:a.initiatorId,text:"Повестка создана (статус: "+(AG_STATUS[a.status]?.[0]||a.status)+")"}];
+    return a;
+  }
   const agendas=[
     mkAgenda({id:"ag-video",title:"Установка видеонаблюдения в подъезде",desc:"Предлагается установить две IP-камеры: у входа в подъезд и на первом этаже у лифта. Запись хранится 30 дней на облачном сервере управляющей компании, доступ — только председателю и участковому по запросу. Стоимость установки и оборудования — 86 400 ₽ единоразово, обслуживание 1 200 ₽/мес. Прошу обсудить и проголосовать.",category:"Безопасность",initiatorId:"u-chair",status:"voting",createdAt:T-5*dayMs,endsAt:T+6*dayMs,attachments:["Схема размещения камер.pdf","Коммерческое предложение.pdf"]}),
     mkAgenda({id:"ag-light",title:"Замена освещения в подъезде на светодиодное",desc:"Лампы накаливания в подъезде перегорают каждые 2–3 месяца, на лестничных площадках темно. Предлагаю заменить все светильники на светодиодные с датчиками движения: экономия электроэнергии по предварительной оценке — около 40%, срок службы — 5 лет. Смета — 54 000 ₽.",category:"Энергоэффективность",initiatorId:"u-kv6",status:"discussion",createdAt:T-3*dayMs,endsAt:T+11*dayMs,attachments:["Смета_освещение.pdf"]}),
@@ -363,9 +392,42 @@ function seedDB(){
     {id:uid("ntf"),userId:"u-kv13",text:"Председатель принял ваше обращение «Грязь и пыль в подъезде» в работу",ts:T-2*dayMs,read:false,kind:"appeal",refId:"ap-1",houseId:HOUSE_ID},
     {id:uid("ntf"),userId:"u-kv10",text:"Ваше обращение «Мигает свет в подъезде вечером» выполнено",ts:T-7*dayMs,read:true,kind:"appeal",refId:"ap-4",houseId:HOUSE_ID}
   ];
+  // --- второй дом (мультитенантность демо) ---
+  [["Вера Николаевна Орлова",1],["Григорий Петрович Савельев",2],["Лариса Ивановна Ким",3],["Тимур Рустемович Галеев",4],["Инна Сергеевна Власова",5],["Пётр Андреевич Дёмин",6]].forEach((pp,idx)=>{
+    users.push({id:"u27-kv"+(idx+1),houseId:"house-27",role:"resident",name:pp[0],flat:idx+1,entrance:1,floor:Math.floor(idx/2)+1,area:40+idx*4,isOwner:idx!==2,isRepresentative:idx===2,phone:"+7 (925) 27"+idx+"-15-0"+idx,email:"kv"+(idx+1)+".ds27@demo.local",password:"1234",stance:idx%2?"нейтрален":"поддерживает инициативы",activity:idx<3?"medium":"low",interests:["дом"],lastActiveDays:idx*3,registered:true,note:""});
+  });
+  agendas.push({id:"ag27-light",houseId:"house-27",title:"Замена освещения в подъезде дома № 27",desc:"Предлагается заменить лампы на светодиодные с датчиками движения. Смета — 38 000 ₽.",category:"Энергоэффективность",initiatorId:"u-chair",status:"voting",type:"foragainst",options:["Поддерживаю","Не поддерживаю","Воздержался"],audience:"Все жители",voteKind:"opinion",reason:"",solution:"",estimate:38000,discussionEndsAt:null,createdAt:T-2*dayMs,endsAt:T+9*dayMs,attachments:[],comments:[],history:[{ts:T-2*dayMs,by:"u-chair",text:"Повестка создана (статус: Голосование открыто)"}],votes:[{id:uid("vt"),userId:"u27-kv1",flat:1,choice:"Поддерживаю",choices:["Поддерживаю"],ts:T-dayMs,sim:true},{id:uid("vt"),userId:"u27-kv3",flat:3,choice:"Поддерживаю",choices:["Поддерживаю"],ts:T-dayMs,sim:true}]});
+  news.push({id:"nw27-1",houseId:"house-27",authorId:"u-chair",category:"Важно",title:"Добро пожаловать в ДомСовет",body:"Это второй демонстрационный дом платформы. Переключить дом можно в сайдбаре председателю.",pinned:true,createdAt:T-dayMs,reads:["u27-kv1"]});
+  appeals.push({id:"ap27-1",houseId:"house-27",authorId:"u27-kv2",category:"Уборка",title:"Убрать снег у входа",desc:"Снег у крыльца превращается в лёд, очень скользко.",photo:null,status:"new",executor:"",answer:"",priority:"important",place:"Подъезд 1 · этаж 1",deadlineAt:T+2*dayMs,createdAt:T-3600000,history:[{ts:T-3600000,by:"u27-kv2",status:"new",text:"Обращение создано жителем"}]});
+  // --- обогащение обращений v2 ---
+  const apPrio=["important","normal","urgent","normal","normal"],apPlace=["Подъезд 1 · этаж 3","Подъезд 1 · этаж 2","Подъезд 1 · этаж 5","Подъезд 1 · этаж 5","Подъезд 1 · вход у подъезда"];
+  appeals.forEach((a,i)=>{if(!a.priority)a.priority=apPrio[i]||"normal";if(!a.place){const au=users.find(u=>u.id===a.authorId);a.place=au&&au.flat?("Подъезд "+(au.entrance||1)+" · этаж "+(au.floor||1)+" · кв. "+au.flat):(apPlace[i]||"—");}if(!a.deadlineAt)a.deadlineAt=a.status==="done"?null:T+((i%3)+1)*dayMs;});
+  const contractors=[
+    {id:"ct-lift",houseId:HOUSE_ID,name:"ООО «Подъём»",contact:"Диспетчерская",phone:"+7 (495) 204-15-15",email:"dispatch@podem.demo",services:"Лифты: обслуживание и срочный ремонт",rating:4.6,note:"Договор № 12-24, действует до 31.12.2026"},
+    {id:"ct-uk",houseId:HOUSE_ID,name:"УК «ЖилКомфорт»",contact:"Мастер участка Анна",phone:"+7 (916) 300-15-80",email:"master@zhilkomfort.demo",services:"Уборка, мелкий ремонт, освещение",rating:4.2,note:"Основная управляющая компания дома"},
+    {id:"ct-elec",houseId:HOUSE_ID,name:"«Электромонтаж Ток»",contact:"ИП Соколов Д.А.",phone:"+7 (926) 410-22-07",email:"tok@demo.local",services:"Электрика, светильники, датчики движения",rating:4.8,note:"Работали по освещению подъездов в 2025 году"},
+    {id:"ct-clean",houseId:HOUSE_ID,name:"Клининг «Чистый подъезд»",contact:"Руководитель смены",phone:"+7 (903) 715-44-19",email:"clean@demo.local",services:"Генеральная уборка, окна, подвал",rating:4.4,note:"Разовая и регулярная уборка"}
+  ];
+  const tasks=[
+    {id:"tk-1",houseId:HOUSE_ID,title:"Диагностика лифта (шумит на 2 этаже)",desc:"Выезд лифтовой службы, диагностика привода и направляющих, отчёт с фото.",appealId:"ap-2",contractorId:"ct-lift",status:"inprogress",priority:"important",deadlineAt:T+1*dayMs,createdAt:T-2*dayMs,createdBy:"u-chair",executorReport:"",photo:null,history:[{ts:T-2*dayMs,by:"u-chair",text:"Задача создана из обращения кв. 4"},{ts:T-dayMs,by:"u-chair",text:"Статус: в работе (ООО «Подъём»)"}]},
+    {id:"tk-2",houseId:HOUSE_ID,title:"Внеочередная уборка 3 этажа",desc:"Убрать строительную пыль после ремонта в кв. на 4 этаже.",appealId:"ap-1",contractorId:"ct-uk",status:"assigned",priority:"normal",deadlineAt:T+2*dayMs,createdAt:T-2*dayMs,createdBy:"u-chair",executorReport:"",photo:null,history:[{ts:T-2*dayMs,by:"u-chair",text:"Задача создана из обращения кв. 13"}]},
+    {id:"tk-3",houseId:HOUSE_ID,title:"Замена треснувшего стекла на 5 этаже",desc:"Заменить стекло в окне лестничной клетки, убрать осколки.",appealId:"ap-3",contractorId:"ct-uk",status:"new",priority:"urgent",deadlineAt:T+3*dayMs,createdAt:T-3600000,createdBy:"u-chair",executorReport:"",photo:null,history:[{ts:T-3600000,by:"u-chair",text:"Задача создана из обращения кв. 7"}]}
+  ];
+  const documents=[
+    {id:"dc-1",houseId:HOUSE_ID,title:"Протокол общего собрания жильцов (2025)",category:"Протоколы",authorId:"u-chair",date:T-300*dayMs,access:"all",version:1,size:"PDF · 1,4 МБ",data:null,body:"Протокол годового собрания: утверждён отчёт председателя, смета на 2026 год и подрядчик уборки."},
+    {id:"dc-2",houseId:HOUSE_ID,title:"Коммерческое предложение: видеонаблюдение",category:"Сметы",authorId:"u-chair",date:T-6*dayMs,access:"all",version:1,size:"PDF · 860 КБ",data:null,body:"Оборудование 52 000 ₽, установка 34 400 ₽, обслуживание 1 200 ₽/мес. Срок гарантии — 2 года."},
+    {id:"dc-3",houseId:HOUSE_ID,title:"Договор управления с УК «ЖилКомфорт»",category:"Договоры",authorId:"u-chair",date:T-200*dayMs,access:"chair",version:2,size:"PDF · 2,1 МБ",data:null,body:"Договор управления домом № 15. Действует до 31.12.2026. Доступен председателю и заместителю."},
+    {id:"dc-4",houseId:HOUSE_ID,title:"Финансовый отчёт за ноябрь 2026",category:"Отчёты",authorId:"u-chair",date:T-12*dayMs,access:"all",version:1,size:"PDF · 420 КБ",data:null,body:"Поступления и расходы ноября — см. раздел «Финансы», операции за ноябрь."},
+    {id:"dc-5",houseId:HOUSE_ID,title:"Правила внутреннего распорядка",category:"Другие документы",authorId:"u-chair",date:T-400*dayMs,access:"all",version:3,size:"PDF · 300 КБ",data:null,body:"Тишина после 23:00, парковка у подъезда запрещена, хранение колясок — только в колясочной."}
+  ];
+  const messages=[
+    {id:"ms-1",houseId:HOUSE_ID,authorId:"u-kv5",kind:"question",text:"Подскажите, когда будет смета по видеонаблюдению — в повестке только итоговая сумма.",status:"answered",answer:"Смета и коммерческое предложение прикреплены к повестке «Установка видеонаблюдения в подъезде» и лежат в разделе «Документы».",internalNote:"Проверить, что КП действительно видно жителям (access=all).",createdAt:T-2*dayMs,attachments:[]},
+    {id:"ms-2",houseId:HOUSE_ID,authorId:"u-kv2",kind:"question",text:"Почему в ноябре уборка стоила 15 000 ₽? В прошлом году было дешевле.",status:"inwork",answer:"",internalNote:"Запросить у УК расшифровку; тариф индексировался в октябре.",createdAt:T-1*dayMs,attachments:[]},
+    {id:"ms-3",houseId:HOUSE_ID,authorId:"u-kv9",kind:"proposal",text:"Предлагаю 4 раза в год проводить очный приём председателя у подъезда.",status:"new",answer:"",internalNote:"",createdAt:T-5*3600000,attachments:[]}
+  ];
   return {
-    houses:[{id:HOUSE_ID,name:"Дом № 15",address:"Москва, демонстрационный адрес",chairId:"u-chair"}],
-    users,agendas,proposals,appeals,news,finance,notifs,
+    houses:[{id:HOUSE_ID,name:"ДомСовет — Демонстрационный дом",address:"Москва, улица Примерная, дом 15",chairId:"u-chair",entrances:2,floors:5,plan:"Демо",status:"активен"},{id:"house-27",name:"Дом № 27",address:"Москва, улица Примерная, дом 27",chairId:"u-chair",entrances:1,floors:4,plan:"Один дом",status:"активен"}],
+    users,agendas,proposals,appeals,news,finance,notifs,contractors,tasks,documents,messages,
     events:[
       {id:uid("ev"),houseId:HOUSE_ID,ts:T-1*dayMs,text:"Председатель опубликовал повестку «Установка видеонаблюдения в подъезде»",actorId:"u-chair",sim:false},
       {id:uid("ev"),houseId:HOUSE_ID,ts:T-2*dayMs,text:"Житель кв. 13 создал обращение «Грязь и пыль в подъезде на 3 этаже»",actorId:"u-kv13",sim:false},
@@ -380,7 +442,7 @@ function loadDB(){
 }
 
 /* ================= UI INFRA ================= */
-const UI={section:"home",agendaStatus:"all",proposalStatus:"all",appealStatus:"all",crmQuery:"",crmFilter:"all",newsCat:"all",finFilter:"all",voteSel:{},sortBy:"new"};
+const UI={section:"home",house:null,agendaStatus:"all",proposalStatus:"all",appealStatus:"all",crmQuery:"",crmFilter:"all",newsCat:"all",finFilter:"all",voteSel:{},sortBy:"new",eventFilter:"all",taskStatus:"all",taskQuery:"",docCat:"all",docQuery:"",asstAnswer:null};
 function toast(text,err){
   const t=document.createElement("div");t.className="toast"+(err?" err":"");
   t.innerHTML=`<span>${err?"⚠️":"✓"}</span><span>${esc(text)}</span>`;
@@ -438,7 +500,7 @@ function clearErrs(root){$$( ".field.invalid",root||document).forEach(f=>f.class
 
 /* ================= AUTH ================= */
 function renderLogin(errMsg){
-  const opts=residents().map(u=>`<option value="${u.id}">Квартира ${u.flat} — ${esc(u.name)}</option>`).join("");
+  const opts=DB.users.filter(u=>u.role==="resident").map(u=>`<option value="${u.id}">${u.houseId==="house-27"?"Дом № 27 · ":""}Квартира ${u.flat} — ${esc(u.name)}</option>`).join("");
   $("#root").innerHTML=`
   <div class="login-wrap">
     <section class="login-hero">
@@ -461,6 +523,9 @@ function renderLogin(errMsg){
         <div class="field" id="f-account"><label for="loginAccount">Учётная запись</label>
           <select id="loginAccount" name="account">
             <option value="u-chair">Председатель дома — Андрей В. Соколов</option>
+            <option value="u-dep">Заместитель председателя — О. Д. Санина</option>
+            <option value="u-ctr1">Подрядчик: диспетчер ООО «Подъём»</option>
+            <option value="u-admin">Системный администратор платформы</option>
             ${opts}
           </select><div class="err"></div>
         </div>
@@ -470,7 +535,7 @@ function renderLogin(errMsg){
         </div>
         ${errMsg?`<div class="demo-hint" style="background:var(--badbg);border-color:#f3c6c0;color:var(--bad)">${esc(errMsg)}</div>`:""}
         <button class="btn block" id="loginBtn" type="submit">Войти</button>
-        <div class="demo-hint"><b>Демо-доступ:</b> председатель — пароль <b>preds15</b>; житель любой квартиры — пароль <b>1234</b>. Данные вымышлены и хранятся локально в вашем браузере.</div>
+        <div class="demo-hint"><b>Демо-доступ:</b> председатель — <b>preds15</b>; заместитель — <b>zam15</b>; подрядчик — <b>podr15</b>; администратор платформы — <b>admin15</b>; житель любой квартиры — <b>1234</b>. Данные вымышлены.</div>
         <button class="btn ghost block" type="button" data-act="quick-chair">Быстрый вход как председатель</button>
       </form>
     </section>
@@ -486,38 +551,54 @@ function renderLogin(errMsg){
 }
 function loginAs(u){
   ME=u;sesSet(u.id);
+  UI.house=(u.houseId&&u.houseId!=="platform")?u.houseId:null;
+  if(u.role==="sysadmin")UI.section="platform";
   UI.section="home";
   logEvent((u.role==="chair"?"Председатель":"Житель кв. "+u.flat)+" вошёл в систему",u.id,false);
   save();renderApp();
   toast("Добро пожаловать, "+u.name.split(" ")[0]+"!");
 }
-function logout(){sesDel();ME=null;closeWindows();renderLogin();}
+function logout(){sesDel();ME=null;UI.house=null;closeWindows();renderLogin();}
 
 /* ================= APP FRAME ================= */
 const NAV_CH=[
   ["home","⌂","Обзор"],["agendas","🗳","Повестка дома"],["proposals","💡","Инициативы"],["appeals","📋","Обращения"],
-  ["news","📣","Новости"],["finance","💰","Финансы"],["crm","🏠","Жители (CRM)"],["sim","🧪","Демо-симуляция"],["settings","⚙","Настройки"]
+  ["tasks","🧰","Задачи"],["news","📣","Новости"],["finance","💰","Финансы"],["docs","🗂","Документы"],["crm","🏠","Жители (CRM)"],
+  ["analytics","📊","Аналитика"],["assistant","🤖","Помощник"],["reception","✉️","Приёмная"],["contractors","🔧","Подрядчики"],["sim","🧪","Демо-симуляция"],["settings","⚙","Настройки"]
 ];
+const NAV_DEP=[
+  ["home","⌂","Обзор"],["agendas","🗳","Повестка дома"],["proposals","💡","Инициативы"],["appeals","📋","Обращения"],
+  ["tasks","🧰","Задачи"],["news","📣","Новости"],["finance","💰","Финансы"],["docs","🗂","Документы"],["crm","🏠","Жители (CRM)"],
+  ["analytics","📊","Аналитика"],["assistant","🤖","Помощник"],["reception","✉️","Приёмная"],["contractors","🔧","Подрядчики"],["profile","👤","Профиль"]
+];
+const NAV_CTR=[["tasks","🧰","Мои задачи"],["docs","🗂","Документы"],["profile","👤","Профиль"]];
+const NAV_SYS=[["platform","🛰","Платформа"],["profile","👤","Профиль"]];
 const NAV_RES=[
   ["home","⌂","Главная"],["agendas","🗳","Повестка"],["proposals","💡","Инициативы"],["appeals","📋","Мои обращения"],
-  ["news","📣","Новости"],["finance","💰","Финансы"],["archive","🗂","Архив решений"]
+  ["reception","✉️","Приёмная"],["news","📣","Новости"],["finance","💰","Финансы"],["docs","🗂","Документы"],["archive","🗂","Архив решений"],["profile","👤","Мой профиль"]
 ];
 function unreadCount(){return DB.notifs.filter(n=>n.userId===ME.id&&!n.read).length;}
 function navBadge(sec){
   if(!ME)return 0;
   if(sec==="appeals")return isChair()?DB.appeals.filter(a=>a.status==="new").length:DB.appeals.filter(a=>a.authorId===ME.id&&a.history[a.history.length-1].by!==ME.id&&(a.status==="done"||a.status==="assigned")).length;
   if(sec==="proposals")return DB.proposals.filter(p=>p.status==="new").length;
-  if(sec==="agendas")return DB.agendas.filter(a=>a.status==="voting").length;
+  if(sec==="agendas")return DB.agendas.filter(a=>inHouse(a)&&a.status==="voting").length;
+  if(sec==="tasks"){
+    if(isContractor())return DB.tasks.filter(t=>t.contractorId===ME.contractorId&&["assigned","inprogress"].includes(t.status)).length;
+    return DB.tasks.filter(t=>inHouse(t)&&["new","assigned","inprogress"].includes(t.status)).length;
+  }
+  if(sec==="reception")return canModerate()?DB.messages.filter(m=>inHouse(m)&&m.status==="new").length:0;
   return 0;
 }
 function renderFrame(){
-  const nav=isChair()?NAV_CH:NAV_RES;
+  const nav=isSys()?NAV_SYS:isContractor()?NAV_CTR:isDeputy()?NAV_DEP:isChair()?NAV_CH:NAV_RES;
   const un=unreadCount();
   $("#root").innerHTML=`
   <div class="app">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">Д</div><div><b>ДомСовет</b><span>${isChair()?"кабинет председателя":"кабинет жителя"}</span></div></div>
-      <div class="side-house"><div style="font-weight:700;color:#fff">Дом № 15</div><div class="small" style="color:#9db4cc">Москва, демонстрационный адрес<br>20 квартир · ${residents().length} жителей</div></div>
+      <div class="brand"><div class="brand-mark">Д</div><div><b>ДомСовет</b><span>${isSys()?"панель платформы":isContractor()?"кабинет подрядчика":isDeputy()?"кабинет заместителя":isChair()?"кабинет председателя":"кабинет жителя"}</span></div></div>
+      <div class="side-house"><div style="font-weight:700;color:#fff">${esc(curHouse().name)}</div><div class="small" style="color:#9db4cc">${esc(curHouse().address)}<br>${residents().length} квартир · ${DB.users.filter(u=>u.houseId===curHouseId()).length} пользователей</div>
+      ${(isChair()||isDeputy())?`<select id="houseSwitch" style="margin-top:9px;width:100%;padding:8px;border-radius:9px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.09);color:#fff">${DB.houses.map(h=>`<option value="${h.id}" ${h.id===curHouseId()?"selected":""} style="color:#222">${esc(h.name)}</option>`).join("")}</select>`:""}</div>
       <nav class="side-nav">${nav.map(n=>{
         const b=navBadge(n[0]);
         return `<button data-nav="${n[0]}" class="${UI.section===n[0]?"active":""}"><span class="ico">${n[1]}</span><span class="lbl">${n[2]}</span>${b?`<span class="cnt">${b}</span>`:""}</button>`;
@@ -525,7 +606,7 @@ function renderFrame(){
       <div class="side-foot">
         <div class="user-chip"><div class="avatar ${isChair()?"gold":""}">${esc(initials(ME.name))}</div>
         <div class="who" style="min-width:0"><div style="font-weight:700;color:#fff;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ME.name)}</div>
-        <div class="tiny" style="color:#9db4cc">${isChair()?"Председатель дома":"Квартира № "+ME.flat}</div></div>
+        <div class="tiny" style="color:#9db4cc">${isSys()?"Администратор":isContractor()?"Подрядчик":isDeputy()?"Заместитель председателя":isChair()?"Председатель дома":"Квартира № "+ME.flat}</div></div>
         <button class="link-btn" data-act="logout" style="color:#9db4cc;margin-left:auto" title="Выйти">Выйти</button></div>
       </div>
     </aside>
@@ -535,21 +616,33 @@ function renderFrame(){
         <div class="sp"></div>
         <button class="icon-btn" data-act="open-notifs" aria-label="Уведомления">🔔${un?`<span class="dot">${un}</span>`:""}</button>
         <div class="user-chip"><div class="avatar ${isChair()?"gold":""}">${esc(initials(ME.name))}</div>
-        <div class="who"><div style="font-weight:700;font-size:14px" class="who-name">${esc(shortName(ME.name))}</div><div class="tiny muted">${isChair()?"Председатель":"Кв. № "+ME.flat}</div></div></div>
+        <div class="who"><div style="font-weight:700;font-size:14px" class="who-name">${esc(shortName(ME.name))}</div><div class="tiny muted">${isSys()?"Платформа":isContractor()?"Подрядчик":isDeputy()?"Заместитель":isChair()?"Председатель":"Кв. № "+ME.flat}</div></div></div>
       </header>
       <main class="content" id="content"></main>
     </div>
   </div>`;
   $$("[data-nav]").forEach(b=>b.addEventListener("click",()=>{UI.section=b.dataset.nav;renderApp();window.scrollTo({top:0});}));
+  const hs=$("#houseSwitch");
+  if(hs)hs.addEventListener("change",()=>{UI.house=hs.value;UI.section="home";closeWindows();renderApp();toast("Показаны данные дома: "+curHouse().name);});
 }
-function shortName(n){const p=String(n).split(/\s+/);return p.length>1?p[0]+" "+p[1][0]+".":p[0];}
-const SECTION_TITLES={home:"Обзор дома",agendas:"Повестка дома",proposals:"Инициативы жителей",appeals:"Обращения",news:"Новости и объявления",finance:"Финансы дома",crm:"Жители и квартиры",sim:"Демо-симуляция",settings:"Настройки",archive:"Архив решений",notifs:"Уведомления"};
+function shortName(n){const p=String(n||"").split(/\s+/);return p.length>1?p[0]+" "+(p[1][0]||"")+".":p[0];}
+function curHouse(){return DB.houses.find(h=>h.id===curHouseId())||DB.houses[0];}
+const SECTION_TITLES={home:"Обзор дома",agendas:"Повестка дома",proposals:"Инициативы жителей",appeals:"Обращения",tasks:"Задачи и работы",contractors:"Подрядчики",docs:"Документы дома",news:"Новости и объявления",finance:"Финансы дома",crm:"Жители и квартиры",sim:"Демо-симуляция",settings:"Настройки",archive:"Архив решений",notifs:"Уведомления",analytics:"Аналитика дома",assistant:"Помощник председателя",reception:"Цифровая приёмная",profile:"Мой профиль",platform:"Платформа ДомСовет"};
 function renderApp(){
   if(!ME){renderLogin();return;}
+  if(isContractor()&&UI.section==="home")UI.section="tasks";
   renderFrame();
   $("#topTitle").textContent=SECTION_TITLES[UI.section]||"ДомСовет";
   const c=$("#content");
-  ({home:viewHome,agendas:viewAgendas,proposals:viewProposals,appeals:viewAppeals,news:viewNews,finance:viewFinance,crm:viewCRM,sim:viewSim,settings:viewSettings,archive:viewArchive,notifs:viewNotifs}[UI.section]||viewHome)(c);
+  if(isSys()){viewPlatform(c);return;}
+  if(isContractor()&&UI.section==="home")UI.section="tasks";
+  if((UI.section==="sim"||UI.section==="settings")&&!isChair())UI.section="home";
+  if(UI.section==="crm"&&!(isChair()||isDeputy()))UI.section="home";
+  if(UI.section==="tasks"&&!(isChair()||isDeputy()||isContractor()))UI.section="home";
+  if(UI.section==="contractors"&&!(isChair()||isDeputy()))UI.section="home";
+  if(UI.section==="analytics"&&!(isChair()||isDeputy()))UI.section="home";
+  if(UI.section==="assistant"&&!(isChair()||isDeputy()))UI.section="home";
+  ({home:viewHome,agendas:viewAgendas,proposals:viewProposals,appeals:viewAppeals,tasks:viewTasks,contractors:viewContractors,docs:viewDocs,news:viewNews,finance:viewFinance,crm:viewCRM,sim:viewSim,settings:viewSettings,archive:viewArchive,notifs:viewNotifs,analytics:viewAnalytics,assistant:viewAssistant,reception:viewReception,profile:viewProfile}[UI.section]||viewHome)(c);
   bindView(c);
 }
 function bindView(c){/* обработчики навешивает act()/делегирование ниже */}
@@ -558,10 +651,34 @@ function bindView(c){/* обработчики навешивает act()/дел
 const AG_STATUS={draft:["Черновик","gray"],published:["Опубликовано","gray"],discussion:["Обсуждение","warn"],voting:["Голосование","violet"],completed:["Завершено","gray"],accepted:["Принято","ok"],rejected:["Отклонено","bad"],cancelled:["Отменено","bad"]};
 const AG_TYPE={foragainst:"За / Против / Воздержался",single:"Выбор одного варианта",multi:"Выбор нескольких вариантов",poll:"Опрос мнения",collect:"Сбор предложений"};
 const PROP_STATUS={new:["Новая","warn"],considering:["На рассмотрении","violet"],clarification:["Нужно уточнение","warn"],discussion:["Обсуждение","warn"],agenda:["Создана повестка","ok"],rejected:["Отклонена","bad"],archived:["В архиве","gray"]};
-const AP_STATUS={new:["Новое","warn"],inwork:["Принято в работу","violet"],assigned:["Назначен исполнитель","violet"],waiting:["Ожидает решения","warn"],done:["Выполнено","ok"],rejected:["Отклонено","bad"]};
+const AP_STATUS={new:["Новое","warn"],inwork:["Принято в работу","violet"],assigned:["Назначен исполнитель","violet"],waiting:["Ожидает решения","warn"],materials:["Ожидает материалов","warn"],waitconfirm:["Ожидает подтверждения","violet"],done:["Выполнено","ok"],closed:["Закрыто","gray"],rejected:["Отклонено","bad"]};
+const AP_PRIO={normal:["Обычный","gray"],important:["Важный","warn"],urgent:["Срочный","bad"]};
+const TASK_STATUS={new:["Новая","warn"],assigned:["Назначен исполнитель","violet"],inprogress:["В работе","violet"],done:["Выполнено исполнителем","warn"],confirmed:["Подтверждено","ok"],cancelled:["Отменена","bad"]};
+const DOC_CATS=["Протоколы","Повестки","Решения","Сметы","Договоры","Акты","Отчёты","Уведомления","Техническая документация","Другие документы"];
 const badge=(map,st)=>{const m=map[st]||[st,"gray"];return `<span class="badge ${m[1]}">${esc(m[0])}</span>`;};
+function contractorById(id){return (DB.contractors||[]).find(c=>c.id===id);}
+function evFilterMatch(ev,f){
+  if(f==="all")return true;
+  if(f==="sim")return !!ev.sim;
+  const t=ev.text.toLowerCase();
+  if(f==="vote")return /голос|повест/.test(t);
+  if(f==="appeal")return /обращ|задач/.test(t);
+  if(f==="proposal")return /инициатив/.test(t);
+  if(f==="finance")return /финанс|₽|отчёт о выполненных/.test(t);
+  return true;
+}
+function isOverdue(deadlineAt,statusesDone){return deadlineAt&&deadlineAt<now()&&!["done","closed","rejected","confirmed","cancelled"].includes(statusesDone);}
 const avatar=(u,cls="")=>{if(!u)return `<div class="avatar ${cls}">?</div>`;return `<div class="avatar ${cls}">${esc(initials(u.name))}</div>`;};
-function agendaVisible(a){return a.status!=="draft"||isChair()||a.initiatorId===ME.id;}
+function agendaVisible(a){
+  if(!(a.status!=="draft"||canModerate()||a.initiatorId===ME.id))return false;
+  if(canModerate())return true;
+  const aud=a.audience||"Все жители";
+  if(aud==="Все жители")return true;
+  if(aud==="Подъезд 1")return !ME.flat||ME.entrance===1;
+  if(aud==="Подъезд 2")return !ME.flat||ME.entrance===2;
+  if(aud==="Только собственники")return !!ME.isOwner;
+  return true;
+}
 function voteOf(a,userId){return a.votes.find(v=>v.userId===userId);}
 function voteResults(a){
   const res={};
@@ -576,12 +693,14 @@ function unreadNewsForMe(){return DB.news.filter(n=>!n.reads.includes(ME.id)).le
 
 /* ================= HOME ================= */
 function viewHome(c){
-  if(isChair()){
-    const voting=DB.agendas.filter(a=>a.status==="voting");
+  if(isChair()||isDeputy()){
+    const voting=DB.agendas.filter(a=>inHouse(a)&&a.status==="voting");
     const votedTotal=new Set(voting.flatMap(a=>a.votes.map(v=>v.userId))).size;
-    const newAppeals=DB.appeals.filter(a=>a.status==="new").length;
-    const unresolved=DB.appeals.filter(a=>["new","inwork","assigned","waiting"].includes(a.status)).length;
-    const activeProps=DB.proposals.filter(p=>["new","considering","clarification","discussion"].includes(p.status)).length;
+    const newAppeals=DB.appeals.filter(a=>inHouse(a)&&a.status==="new").length;
+    const unresolved=DB.appeals.filter(a=>inHouse(a)&&["new","inwork","assigned","waiting","materials","waitconfirm"].includes(a.status)).length;
+    const overdueA=DB.appeals.filter(a=>inHouse(a)&&isOverdue(a.deadlineAt,a.status)).length;
+    const overdueT=(DB.tasks||[]).filter(t=>inHouse(t)&&isOverdue(t.deadlineAt,t.status)).length;
+    const activeProps=DB.proposals.filter(p=>inHouse(p)&&["new","considering","clarification","discussion"].includes(p.status)).length;
     const firstVoting=voting[0];
     const pctParts=firstVoting?participation(firstVoting):0;
     c.innerHTML=`
@@ -591,11 +710,21 @@ function viewHome(c){
       <div class="kpi"><div class="label">Квартир</div><div class="value">${residents().length}</div><div class="hint">Дом № 15</div></div>
       <div class="kpi"><div class="label">Зарегистрировано жителей</div><div class="value">${residents().filter(u=>u.registered).length}</div><div class="hint">из ${residents().length} квартир</div></div>
       <div class="kpi"><div class="label">Активных за 14 дней</div><div class="value">${activeResidents()}</div><div class="hint">по данным обращений и голосований</div></div>
-      <div class="kpi"><div class="label">Идёт голосований</div><div class="value">${voting.length}</div><div class="hint">проголосовало: <b>${votedTotal}</b> уник. жителей</div></div>
+      <div class="kpi" data-act="goto" data-sec="agendas" style="cursor:pointer"><div class="label">Идёт голосований</div><div class="value">${voting.length}</div><div class="hint">проголосовало: <b>${votedTotal}</b> уник. жителей</div></div>
       <div class="kpi"><div class="label">Участие · ${esc(firstVoting?firstVoting.title.slice(0,26)+"…":"—")}</div><div class="value">${pctParts}%</div><div class="hint">${firstVoting?voteResults(firstVoting).voted+" из "+residents().length+" квартир":"нет активных голосований"}</div></div>
-      <div class="kpi"><div class="label">Новых обращений</div><div class="value">${newAppeals}</div><div class="hint">не решено всего: <b>${unresolved}</b></div></div>
+      <div class="kpi" data-act="goto" data-sec="appeals" style="cursor:pointer"><div class="label">Новых обращений</div><div class="value">${newAppeals}</div><div class="hint">не решено всего: <b>${unresolved}</b></div></div>
+      <div class="kpi" data-act="goto" data-sec="tasks" style="cursor:pointer"><div class="label">Просрочено</div><div class="value" style="color:${(overdueA+overdueT)?"var(--bad)":"var(--navy)"}">${overdueA+overdueT}</div><div class="hint">обращений: <b>${overdueA}</b> · задач: <b>${overdueT}</b></div></div>
       <div class="kpi"><div class="label">Активные инициативы</div><div class="value">${activeProps}</div><div class="hint"><a href="#" data-act="goto" data-sec="proposals">открыть раздел</a></div></div>
       <div class="kpi"><div class="label">Непрочитанных уведомлений</div><div class="value">${unreadCount()}</div><div class="hint"><a href="#" data-act="open-notifs">центр уведомлений</a></div></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3>Требуют вашего решения</h3>
+      ${(()=>{const items=[];
+        DB.appeals.filter(a=>inHouse(a)&&a.status==="new").slice(0,2).forEach(a=>items.push({t:a.title,s:"Новое обращение · кв. "+(userById(a.authorId)?.flat||"—"),act:"open-appeal",id:a.id,b:'<span class="badge warn">обращение</span>'}));
+        DB.proposals.filter(p=>inHouse(p)&&p.status==="new").slice(0,2).forEach(p=>items.push({t:p.title,s:"Новая инициатива",act:"open-proposal",id:p.id,b:'<span class="badge violet">инициатива</span>'}));
+        (DB.tasks||[]).filter(t=>inHouse(t)&&isOverdue(t.deadlineAt,t.status)).slice(0,2).forEach(t=>items.push({t:t.title,s:"Просроченная задача · срок "+fmtDate(t.deadlineAt),act:"open-task",id:t.id,b:'<span class="badge bad">просрочено</span>'}));
+        DB.messages.filter(m=>inHouse(m)&&m.status==="new").slice(0,2).forEach(m=>items.push({t:m.text.slice(0,60),s:"Новое сообщение в приёмной",act:"open-message",id:m.id,b:'<span class="badge warn">приёмная</span>'}));
+        return items.length?items.map(x=>`<div class="row-item" data-act="${x.act}" data-id="${x.id}"><div class="grow"><div class="t" style="font-size:14px">${esc(x.t)}</div><div class="small muted">${esc(x.s)}</div></div>${x.b}</div>`).join(""):`<div class="empty">Ничего срочного: дом в порядке ✓</div>`;
+      })()}
     </div>
     <div class="two-col">
       <div class="card"><h3>Текущие голосования <span class="badge violet right">${voting.length} активно</span></h3>
@@ -604,11 +733,12 @@ function viewHome(c){
         ${DB.appeals.filter(a=>a.status==="new").slice(0,4).map(a=>`<div class="row-item" data-act="open-appeal" data-id="${a.id}">${avatar(userById(a.authorId))}<div class="grow"><div class="t">${esc(a.title)}</div><div class="small muted">Кв. ${userById(a.authorId)?.flat} · ${esc(a.category)} · ${fmtDateTime(a.createdAt)}</div></div>${badge(AP_STATUS,a.status)}</div>`).join("")||`<div class="empty">Новых обращений нет</div>`}
       </div>
       <div class="card"><h3>Последние события дома</h3>
-        <div class="event-feed">${DB.events.slice(0,9).map(ev=>`<div class="row-item">${ev.sim?`<span class="badge violet">симуляция</span>`:`<span>${["🗳","📋","💡","✓"][ev.text.length%4]}</span>`}<div class="grow"><div style="font-size:13.5px">${esc(ev.text)}</div><div class="tiny muted">${fmtDateTime(ev.ts)}</div></div></div>`).join("")||`<div class="empty">Событий пока нет</div>`}</div>
+        <div class="chips" style="margin-bottom:8px">${[["all","Все"],["vote","Голосования"],["appeal","Обращения и задачи"],["proposal","Инициативы"],["finance","Финансы"],["sim","Симуляция"]].map(f=>`<button class="chip ${UI.eventFilter===f[0]?"active":""}" data-act="event-filter" data-f="${f[0]}" style="padding:4px 10px;font-size:12px">${f[1]}</button>`).join("")}</div>
+        <div class="event-feed">${DB.events.filter(ev=>inHouse(ev)&&evFilterMatch(ev,UI.eventFilter)).slice(0,9).map(ev=>`<div class="row-item">${ev.sim?`<span class="badge violet">симуляция</span>`:`<span>${["🗳","📋","💡","✓"][ev.text.length%4]}</span>`}<div class="grow"><div style="font-size:13.5px">${esc(ev.text)}</div><div class="tiny muted">${fmtDateTime(ev.ts)}</div></div></div>`).join("")||`<div class="empty">Событий пока нет</div>`}</div>
         <h3 style="margin-top:18px">Быстрые действия</h3>
         <div style="display:grid;gap:9px">
           <button class="btn" data-act="new-agenda">+ Новая повестка</button>
-          <button class="btn ghost" data-act="goto" data-sec="sim">🧪 Запустить демо-симуляцию</button>
+          ${isChair()?`<button class="btn ghost" data-act="goto" data-sec="sim">🧪 Запустить демо-симуляцию</button>`:""}
           <button class="btn ghost" data-act="new-news">📣 Опубликовать объявление</button>
         </div>
       </div>
@@ -651,7 +781,7 @@ function viewHome(c){
 function viewAgendas(c){
   const filters=[["all","Все"],["published","Опубликовано"],["discussion","Обсуждение"],["voting","Голосование"],["accepted","Принято"],["rejected","Отклонено"],["completed","Завершено"]];
   if(isChair())filters.push(["draft","Черновики"]);
-  let list=DB.agendas.filter(agendaVisible);
+  let list=DB.agendas.filter(a=>agendaVisible(a)&&inHouse(a));
   if(UI.agendaStatus!=="all")list=list.filter(a=>a.status===UI.agendaStatus);
   list=list.slice().sort((a,b)=>b.createdAt-a.createdAt);
   c.innerHTML=`
@@ -685,9 +815,10 @@ function openAgenda(id){
   const canVote=a.status==="voting"&&!mine&&!isChair();
   const showResults=isChair()||mine||["completed","accepted","rejected","cancelled"].includes(a.status);
   const sel=UI.voteSel[a.id]||[];
+  const daysLeft=Math.ceil((a.endsAt-now())/dayMs);
   const voteBlock=canVote?`
     <div class="card" style="margin-top:16px;background:#fbfcfe"><h3>Ваш голос</h3>
-    <div class="small muted" style="margin-bottom:8px">Один голос от аккаунта. Повторное голосование будет заблокировано системой.</div>
+    <div class="small muted" style="margin-bottom:8px">Один голос от аккаунта. Повторное голосование будет заблокировано системой.${daysLeft>=0?` ⏳ Осталось: <b>${daysLeft===0?"сегодня":daysLeft+" дн."}</b>`:""}</div>
     <div id="voteOpts">${a.options.map(o=>`<button class="vote-opt ${sel.includes(o)?"sel":""}" data-act="pick-vote" data-ag="${a.id}" data-opt="${esc(o)}"><span class="radio ${a.type==="multi"?"check":""}"></span><span>${esc(o)}</span></button>`).join("")}</div>
     <button class="btn block" data-act="submit-vote" data-ag="${a.id}" ${sel.length?"":"disabled"} id="voteSubmitBtn">Отправить голос</button></div>`
     :mine?`<div class="card" style="margin-top:16px;background:var(--okbg);border-color:#bfe3cf"><b>✓ Вы уже проголосовали:</b> ${esc((mine.choices||[]).join(", "))}<div class="small muted">Повторное голосование недоступно. Голос учтён ${fmtDateTime(mine.ts)}${mine.sim?" · демо-симуляция":""}.</div></div>`
@@ -706,13 +837,18 @@ function openAgenda(id){
       ${a.status==="rejected"||a.status==="accepted"?`<button class="btn sm ghost" data-act="delete-agenda" data-id="${a.id}">Удалить</button>`:""}
     </div></div>`:"";
   const body=`
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${badge(AG_STATUS,a.status)}<span class="badge gray">${esc(a.category)}</span><span class="badge gray">${esc(AG_TYPE[a.type]||a.type)}</span>${a.votes.some(v=>v.sim)?`<span class="badge violet">есть голоса симуляции</span>`:""}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${badge(AG_STATUS,a.status)}<span class="badge gray">${esc(a.category)}</span><span class="badge gray">${esc(AG_TYPE[a.type]||a.type)}</span>${a.voteKind==="official"?`<span class="badge bad">официальное голосование</span>`:`<span class="badge gray">общественное мнение · не юридически значимо</span>`}${a.votes.some(v=>v.sim)?`<span class="badge violet">есть голоса симуляции</span>`:""}</div>
     <p style="margin:0 0 6px;color:#33404f">${esc(a.desc)}</p>
     <dl class="kv">
       <dt>Инициатор</dt><dd>${esc(userName(a.initiatorId))}</dd>
       <dt>Опубликовано</dt><dd>${fmtDate(a.createdAt)}</dd>
       <dt>Обсуждение до</dt><dd>${fmtDate(a.endsAt)}</dd>
       <dt>Участники</dt><dd>${voteResults(a).voted} из ${residents().length} (${participation(a)}%)</dd>
+      ${a.reason?`<dt>Причина вопроса</dt><dd style="font-weight:500">${esc(a.reason)}</dd>`:""}
+      ${a.solution?`<dt>Предлагаемое решение</dt><dd style="font-weight:500">${esc(a.solution)}</dd>`:""}
+      ${a.estimate?`<dt>Смета</dt><dd>${money(a.estimate)}</dd>`:""}
+      <dt>Аудитория</dt><dd>${esc(a.audience||"Все жители")}</dd>
+      ${a.discussionEndsAt?`<dt>Обсуждение до</dt><dd>${fmtDate(a.discussionEndsAt)}</dd>`:""}
       ${a.attachments?.length?`<dt>Вложения</dt><dd>${a.attachments.map(f=>`<span class="badge gray" style="margin:2px 2px 2px 0">📎 ${esc(f)}</span>`).join("")}</dd>`:""}
     </dl>
     ${chairControls}
@@ -720,6 +856,7 @@ function openAgenda(id){
     ${showResults?`<div class="card" style="margin-top:16px"><h3>Результаты</h3>${agendaResultsHtml(a,true)}
       ${isChair()?`<div class="small muted" style="margin-top:8px">По квартирам проголосовали: ${[...new Set(a.votes.map(v=>v.flat))].sort((x,y)=>x-y).map(f=>`<span class="badge gray" style="margin:2px 2px 2px 0">кв. ${f}${a.votes.find(v=>v.flat===f)?.sim?" 🧪":""}</span>`).join("")||"<span class='muted'>пока никто</span>"}<br>Ещё не участвовали: ${residents().filter(u=>!a.votes.some(v=>v.userId===u.id)).map(u=>"кв. "+u.flat).join(", ")||"все"}</div>`:""}
     </div>`:""}
+    ${canModerate()?`<div class="card" style="margin-top:16px"><h3>История повестки</h3><div class="timeline">${(a.history||[]).slice().reverse().map(h=>`<div class="tl"><div style="font-weight:650;font-size:13.5px;color:var(--navy)">${esc(h.text)} <span class="tiny muted">· ${fmtDateTime(h.ts)} · ${esc(shortName(userName(h.by)))}</span></div></div>`).join("")||`<div class="empty">История пуста</div>`}</div></div>`:""}
     <div class="card" style="margin-top:16px"><h3>Комментарии · ${a.comments.length}</h3>
       <div id="agComments">${a.comments.map(cm=>commentHtml(cm)).join("")||`<div class="empty">Комментариев пока нет</div>`}</div>
       ${["accepted","rejected","cancelled"].includes(a.status)?`<div class="small muted">Повестка завершена — комментарии закрыты.</div>`:`<form id="agCommentForm" class="field" style="margin:14px 0 0"><label>Ваш комментарий</label><textarea name="text" placeholder="Поддерживаю, но прошу уточнить смету…"></textarea><div class="err">Напишите текст комментария</div><button class="btn sm" style="margin-top:8px">Отправить</button></form>`}
@@ -753,6 +890,16 @@ function openNewAgenda(prefill){
     <div class="field"><label>Варианты голосования (каждый с новой строки)</label><textarea name="options" style="min-height:64px">${esc((prefill.options||["Поддерживаю","Не поддерживаю","Воздержался"]).join("\n"))}</textarea><div class="err">Нужно минимум два варианта</div></div>
     <div class="field"><label>Дата окончания обсуждения / голосования</label><input name="endsAt" type="date" value="${new Date(now()+10*dayMs).toISOString().slice(0,10)}"><div class="err">Укажите дату не раньше сегодняшней</div></div>
     <div class="field"><label>Статус при создании</label><select name="status"><option value="draft">Черновик</option><option value="published" selected>Опубликовано</option><option value="discussion">Сразу обсуждение</option></select></div>
+    <div class="field"><label>Причина вынесения вопроса</label><input name="reason" placeholder="Например: в подъезде дважды пропадали вещи из колясочной"></div>
+    <div class="field"><label>Предлагаемое решение</label><textarea name="solution" placeholder="Что именно будет сделано, кем и в какие сроки…"></textarea></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Смета, ₽ (если применимо)</label><input name="estimate" type="number" min="0" placeholder="86400"></div>
+      <div class="field"><label>Обсуждение до</label><input name="discussionEndsAt" type="date"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Целевая аудитория</label><select name="audience"><option>Все жители</option><option>Подъезд 1</option><option>Подъезд 2</option><option>Только собственники</option></select></div>
+      <div class="field"><label>Вид участия</label><select name="voteKind"><option value="opinion">Общественное мнение (опрос)</option><option value="official" disabled>Официальное собрание собственников — процедура ЖК РФ не реализована в демо</option></select><div class="small muted" style="margin-top:4px">Обычный опрос не является юридически значимым решением общего собрания.</div></div>
+    </div>
     <div class="small muted">Вложения на демо внесены как названия файлов в тестовой модели; в боевой версии подключается защищённое хранилище файлов.</div>
   </form>`,
   `<button class="btn ghost" data-act="close-modal">Отмена</button><button class="btn" id="agSaveBtn">Создать повестку</button>`));
@@ -770,7 +917,7 @@ function openNewAgenda(prefill){
     if(!ok)return;
     const btn=$("#agSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Создаём…`;
     setTimeout(()=>{
-      const a={id:uid("ag"),houseId:HOUSE_ID,title,desc,category:fd.get("category"),type:fd.get("type"),options,status:fd.get("status"),initiatorId:ME.id,createdAt:now(),endsAt,attachments:[],comments:[],votes:[],fromProposal:prefill.proposalId||null};
+      const a={id:uid("ag"),houseId:curHouseId(),title,desc,category:fd.get("category"),type:fd.get("type"),options,status:fd.get("status"),voteKind:fd.get("voteKind")||"opinion",reason:String(fd.get("reason")||"").trim(),solution:String(fd.get("solution")||"").trim(),estimate:Number(fd.get("estimate")||0)||null,audience:fd.get("audience")||"Все жители",discussionEndsAt:fd.get("discussionEndsAt")?new Date(fd.get("discussionEndsAt")+"T12:00:00").getTime():null,initiatorId:ME.id,createdAt:now(),endsAt,attachments:[],comments:[],votes:[],fromProposal:prefill.proposalId||null,history:[{ts:now(),by:ME.id,text:"Повестка создана (статус: "+(AG_STATUS[fd.get("status")]?.[0]||fd.get("status"))+")"}]};
       DB.agendas.unshift(a);
       if(prefill.proposalId){const p=DB.proposals.find(x=>x.id===prefill.proposalId);if(p){p.status="agenda";p.agendaId=a.id;}}
       notifyAll("Новая повестка: «"+title+"». Откройте раздел «Повестка»", "agenda", a.id, ME.id);
@@ -784,7 +931,7 @@ function openNewAgenda(prefill){
 /* ================= PROPOSALS ================= */
 function viewProposals(c){
   const filters=[["all","Все"],["new","Новые"],["considering","На рассмотрении"],["clarification","Нужно уточнение"],["discussion","Обсуждается"],["agenda","Есть повестка"],["rejected","Отклонены"],["archived","Архив"]];
-  let list=DB.proposals.slice().sort((a,b)=>b.createdAt-a.createdAt);
+  let list=DB.proposals.filter(inHouse).sort((a,b)=>b.createdAt-a.createdAt);
   if(UI.proposalStatus!=="all")list=list.filter(p=>p.status===UI.proposalStatus);
   c.innerHTML=`
   <h2 class="page">Инициативы жителей</h2>
@@ -803,7 +950,7 @@ function viewProposals(c){
 function openProposal(id){
   const p=DB.proposals.find(x=>x.id===id);if(!p)return;
   const supported=p.supports.includes(ME.id);
-  const chairActs=isChair()?`<div class="card" style="margin-top:16px"><h3>Решение председателя</h3>
+  const chairActs=canModerate()?`<div class="card" style="margin-top:16px"><h3>Решение председателя</h3>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn sm violet" style="background:var(--violet)" data-act="prop-status" data-id="${p.id}" data-st="considering">Принять к рассмотрению</button>
       <button class="btn sm ghost" data-act="prop-clarify" data-id="${p.id}">Запросить уточнение</button>
@@ -869,41 +1016,50 @@ function chairDecision(title,bodyLabel,btnLabel,cb){
 /* ================= APPEALS ================= */
 const AP_CATS=["Проблемы с отоплением","Проблемы с водой","Электричество","Лифты","Уборка","Состояние подъезда","Двор и территория","Мусор","Безопасность","Другие вопросы"];
 function viewAppeals(c){
-  let list=DB.appeals.slice().sort((a,b)=>b.createdAt-a.createdAt);
-  if(!isChair())list=list.filter(a=>a.authorId===ME.id);
+  let list=DB.appeals.filter(inHouse).sort((a,b)=>b.createdAt-a.createdAt);
+  if(!canModerate())list=list.filter(a=>a.authorId===ME.id);
   if(UI.appealStatus!=="all")list=list.filter(a=>a.status===UI.appealStatus);
   const filters=[["all","Все"],["new","Новые"],["inwork","В работе"],["assigned","Назначен исполнитель"],["waiting","Ожидает решения"],["done","Выполнено"],["rejected","Отклонены"]];
   c.innerHTML=`
-  <h2 class="page">${isChair()?"Обращения жителей":"Мои обращения"}</h2>
-  <div class="sub">${isChair()?"Каждое обращение проходит путь: новое → принято в работу → назначен исполнитель → выполнено. История изменений сохраняется.":"Отправляйте проблемы дома и следите за статусом и ответом председателя."}</div>
+  <h2 class="page">${canModerate()?"Обращения жителей":"Мои обращения"}</h2>
+  <div class="sub">${canModerate()?"Каждое обращение проходит путь: новое → принято в работу → назначен исполнитель → выполнено. История изменений сохраняется.":"Отправляйте проблемы дома и следите за статусом и ответом председателя."}</div>
   <div class="toolbar"><div class="chips" style="margin:0">${filters.map(f=>`<button class="chip ${UI.appealStatus===f[0]?"active":""}" data-act="appeal-filter" data-f="${f[0]}">${f[1]}</button>`).join("")}</div><div class="sp"></div>
   <button class="btn" data-act="new-appeal">+ Новое обращение</button></div>
   ${list.length?`<div class="entity-grid">${list.map(a=>`
     <article class="entity" data-act="open-appeal" data-id="${a.id}">
       ${a.photo?`<img class="photo-prev" src="${a.photo}" alt="Фото к обращению" style="margin:0 0 10px;max-height:150px;width:100%;object-fit:cover">`:""}
       <h3>${esc(a.title)}</h3><div class="desc">${esc(a.desc)}</div>
-      <div class="meta">${badge(AP_STATUS,a.status)}<span class="badge gray">${esc(a.category)}</span>${a.executor?`<span class="badge gray">исполнитель: ${esc(a.executor)}</span>`:""}</div>
-      <div class="small muted" style="margin-top:9px">${isChair()?`Житель кв. ${userById(a.authorId)?.flat} · ${esc(shortName(userName(a.authorId)))} · `:""}${fmtDateTime(a.createdAt)} · изменений: ${a.history.length}</div>
+      <div class="meta">${badge(AP_STATUS,a.status)}<span class="badge gray">${esc(a.category)}</span>${badge(AP_PRIO,a.priority||"normal")}${isOverdue(a.deadlineAt,a.status)?`<span class="badge bad">просрочено</span>`:""}${a.executor?`<span class="badge gray">исполнитель: ${esc(a.executor)}</span>`:""}</div>
+      <div class="small muted" style="margin-top:9px">${canModerate()?`Житель кв. ${userById(a.authorId)?.flat} · ${esc(shortName(userName(a.authorId)))} · `:""}${fmtDateTime(a.createdAt)} · изменений: ${a.history.length}</div>
     </article>`).join("")}</div>`
   :`<div class="card empty"><div class="big">📋</div>${isChair()?"В этом статусе обращений нет.":"У вас пока нет обращений в этом статусе."}<br><button class="btn sm" data-act="new-appeal" style="margin-top:10px">Создать обращение</button></div>`}`;
 }
 function openAppeal(id){
   const a=DB.appeals.find(x=>x.id===id);if(!a)return;
   const author=userById(a.authorId);
-  const chairCtrl=isChair()?`
+  const chairCtrl=canModerate()?`
   <div class="card" style="margin-top:16px"><h3>Ответ и статус (председатель)</h3>
     <form id="apChairForm">
       <div class="field"><label>Новый статус</label><select name="status">${Object.entries(AP_STATUS).map(([k,v])=>`<option value="${k}" ${a.status===k?"selected":""}>${v[0]}</option>`).join("")}</select></div>
       <div class="field"><label>Назначенный исполнитель</label><input name="executor" value="${esc(a.executor||"")}" placeholder="Например: УК «ЖилКомфорт», электрик Иванов"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field"><label>Приоритет</label><select name="priority">${Object.entries(AP_PRIO).map(([k,v])=>`<option value="${k}" ${(a.priority||"normal")===k?"selected":""}>${v[0]}</option>`).join("")}</select></div>
+        <div class="field"><label>Срок выполнения</label><input name="deadlineAt" type="date" value="${a.deadlineAt?new Date(a.deadlineAt).toISOString().slice(0,10):""}"></div>
+      </div>
       <div class="field"><label>Ответ жителю / комментарий к изменению статуса</label><textarea name="answer" placeholder="Что сделано, когда будет готово…">${esc(a.answer||"")}</textarea></div>
       <button class="btn block">Применить и уведомить жителя</button>
-    </form></div>`:"";
+    </form>
+    <button class="btn ghost block" data-act="task-from-appeal" data-id="${a.id}" style="margin-top:10px">🧰 Создать задачу по этому обращению</button></div>`:"";
   const body=`
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${badge(AP_STATUS,a.status)}<span class="badge gray">${esc(a.category)}</span></div>
     ${a.photo?`<img class="photo-prev" src="${a.photo}" alt="Фото к обращению">`:""}
     <p style="margin:10px 0 0;color:#33404f">${esc(a.desc)}</p>
-    <dl class="kv"><dt>Заявитель</dt><dd>${esc(userName(a.authorId))}${author?.flat?` · кв. ${author.flat}`:""}</dd><dt>Создано</dt><dd>${fmtDateTime(a.createdAt)}</dd><dt>Исполнитель</dt><dd>${esc(a.executor||"не назначен")}</dd></dl>
+    <dl class="kv"><dt>Заявитель</dt><dd>${esc(userName(a.authorId))}${author?.flat?` · кв. ${author.flat}`:""}</dd><dt>Создано</dt><dd>${fmtDateTime(a.createdAt)}</dd><dt>Исполнитель</dt><dd>${esc(a.executor||"не назначен")}</dd>
+      <dt>Приоритет</dt><dd>${badge(AP_PRIO,a.priority||"normal")}</dd>
+      <dt>Место проблемы</dt><dd>${esc(a.place||"—")}</dd>
+      <dt>Срок выполнения</dt><dd>${a.deadlineAt?fmtDate(a.deadlineAt)+(isOverdue(a.deadlineAt,a.status)?` <span class="badge bad">просрочено</span>`:""):"не установлен"}</dd></dl>
     ${a.answer?`<div class="card" style="background:var(--sky);border-color:#cfdff2;margin-top:6px"><b>Ответ председателя:</b><div style="margin-top:4px">${esc(a.answer)}</div></div>`:""}
+    ${residentConfirmBlock(a)}
     ${chairCtrl}
     <div class="card" style="margin-top:16px"><h3>История изменений</h3>
       <div class="timeline">${a.history.slice().reverse().map(h=>`<div class="tl"><div style="font-weight:650;font-size:13.5px;color:var(--navy)">${AP_STATUS[h.status]?.[0]||h.status} <span class="tiny muted">· ${fmtDateTime(h.ts)} · ${esc(shortName(userName(h.by)))}</span></div><div class="small" style="color:#43536a">${esc(h.text)}</div></div>`).join("")}</div>
@@ -913,9 +1069,10 @@ function openAppeal(id){
   if(f)f.addEventListener("submit",e=>{
     e.preventDefault();clearErrs(f);const fd=new FormData(f);
     const st=fd.get("status"),ex=String(fd.get("executor")||"").trim(),ans=String(fd.get("answer")||"").trim();
+    const prio=fd.get("priority"),dl=fd.get("deadlineAt");
     const btn=f.querySelector("button[type=submit],button");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Сохраняем…`;
     setTimeout(()=>{
-      a.status=st;if(ex)a.executor=ex;if(ans)a.answer=ans;
+      a.status=st;if(ex)a.executor=ex;if(ans)a.answer=ans;if(prio)a.priority=prio;if(dl)a.deadlineAt=new Date(dl+"T23:59:59").getTime();
       a.history.push({ts:now(),by:ME.id,status:st,text:(ans||"Статус изменён председателем")+(ex&&st==="assigned"?` Исполнитель: ${ex}.`:"")});
       notify(a.authorId,"По обращению «"+a.title+"» новый статус: "+(AP_STATUS[st]?.[0]||st),"appeal",a.id);
       logEvent("Председатель изменил статус обращения «"+a.title+"» на «"+(AP_STATUS[st]?.[0]||st)+"»",ME.id,false);
@@ -948,7 +1105,7 @@ function openNewAppeal(){
     if(!ok)return;
     const btn=$("#apSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Отправляем…`;
     setTimeout(()=>{
-      const a={id:uid("ap"),houseId:HOUSE_ID,authorId:ME.id,category:fd.get("category"),title,desc,photo:appealPhotoData,status:"new",executor:"",answer:"",createdAt:now(),history:[{ts:now(),by:ME.id,status:"new",text:"Обращение создано жителем"}]};
+      const a={id:uid("ap"),houseId:curHouseId(),authorId:ME.id,category:fd.get("category"),title,desc,photo:appealPhotoData,status:"new",executor:"",answer:"",priority:"normal",place:ME.flat?("Подъезд "+(ME.entrance||1)+" · этаж "+(ME.floor||1)+" · кв. "+ME.flat):"—",deadlineAt:null,createdAt:now(),history:[{ts:now(),by:ME.id,status:"new",text:"Обращение создано жителем"}]};
       DB.appeals.unshift(a);
       DB.users.filter(u=>u.role==="chair").forEach(ch=>notify(ch.id,"Новое обращение жителя кв. "+(ME.flat||"")+" «"+title+"»","appeal",a.id));
       logEvent("Житель кв. "+(ME.flat||"")+" создал обращение «"+title+"\"",ME.id,false);
@@ -959,7 +1116,7 @@ function openNewAppeal(){
 
 /* ================= NEWS ================= */
 function viewNews(c){
-  let list=DB.news.slice().sort((a,b)=>(b.pinned-a.pinned)||(b.createdAt-a.createdAt));
+  let list=DB.news.filter(inHouse).sort((a,b)=>(b.pinned-a.pinned)||(b.createdAt-a.createdAt));
   const cats=["all",...new Set(DB.news.map(n=>n.category))];
   if(UI.newsCat!=="all")list=list.filter(n=>n.category===UI.newsCat);
   c.innerHTML=`
@@ -1014,13 +1171,13 @@ function openNewNews(){
 
 /* ================= FINANCE ================= */
 function viewFinance(c){
-  const inc=DB.finance.filter(f=>f.type==="income").reduce((s,f)=>s+f.amount,0);
-  const exp=DB.finance.filter(f=>f.type==="expense").reduce((s,f)=>s+f.amount,0);
+  const inc=DB.finance.filter(f=>inHouse(f)&&f.type==="income").reduce((s,f)=>s+f.amount,0);
+  const exp=DB.finance.filter(f=>inHouse(f)&&f.type==="expense").reduce((s,f)=>s+f.amount,0);
   const byCat={};
-  DB.finance.filter(f=>f.type==="expense").forEach(f=>{byCat[f.category]=(byCat[f.category]||0)+f.amount;});
+  DB.finance.filter(f=>inHouse(f)&&f.type==="expense").forEach(f=>{byCat[f.category]=(byCat[f.category]||0)+f.amount;});
   const cats=Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
   const maxCat=cats.length?cats[0][1]:1;
-  let list=DB.finance.slice().sort((a,b)=>b.date-a.date);
+  let list=DB.finance.filter(inHouse).sort((a,b)=>b.date-a.date);
   if(UI.finFilter!=="all")list=list.filter(f=>f.type===UI.finFilter);
   c.innerHTML=`
   <h2 class="page">Финансовая прозрачность</h2>
@@ -1038,7 +1195,7 @@ function viewFinance(c){
     </div>
     <div class="card"><h3>Последние операции</h3>
       <div class="chips" style="margin-bottom:10px">${[["all","Все"],["income","Поступления"],["expense","Расходы"]].map(f=>`<button class="chip ${UI.finFilter===f[0]?"active":""}" data-act="fin-filter" data-f="${f[0]}">${f[1]}</button>`).join("")}</div>
-      ${list.slice(0,12).map(f=>`<div class="row-item" style="cursor:default"><span>${f.type==="income"?"⬆":"⬇"}</span><div class="grow"><div class="t" style="font-size:13.5px">${esc(f.desc)}</div><div class="tiny muted">${esc(f.category)} · ${fmtDate(f.date)}</div></div><b style="color:${f.type==="income"?"var(--ok)":"var(--bad)"}">${f.type==="income"?"+":"−"}${money(f.amount)}</b></div>`).join("")||`<div class="empty">Операций этого типа пока нет</div>`}
+      ${list.slice(0,12).map(f=>`<div class="row-item" style="cursor:default"><span>${f.type==="income"?"⬆":"⬇"}</span><div class="grow"><div class="t" style="font-size:13.5px">${esc(f.desc)}</div><div class="tiny muted">${esc(f.category)} · ${fmtDate(f.date)}${f.executor?` · исполнитель: ${esc(f.executor)}`:""}${f.docName?` · 📎 ${esc(f.docName)}`:""}</div></div><b style="color:${f.type==="income"?"var(--ok)":"var(--bad)"}">${f.type==="income"?"+":"−"}${money(f.amount)}</b></div>`).join("")||`<div class="empty">Операций этого типа пока нет</div>`}
       ${isChair()?`<button class="btn block" data-act="new-finance" style="margin-top:12px">+ Добавить операцию</button>`:""}
     </div>
   </div>`;
@@ -1054,6 +1211,10 @@ function openNewFinance(){
     <div class="field"><label>Сумма, ₽</label><input name="amount" type="number" min="1" step="1" placeholder="15000"><div class="err">Укажите сумму больше нуля</div></div>
     <div class="field"><label>Описание</label><input name="desc" placeholder="Например: Уборка подъездов — декабрь (УК)"><div class="err">Добавьте описание операции</div></div>
     <div class="field"><label>Дата</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Исполнитель (для расхода)</label><input name="executor" placeholder="Например: «Электромонтаж Ток»"></div>
+      <div class="field"><label>Документ-основание</label><input name="docName" placeholder="Например: Акт выполненных работ № 4.pdf"></div>
+    </div>
   </form>`,
   `<button class="btn ghost" data-act="close-modal">Отмена</button><button class="btn" id="fnSaveBtn">Сохранить операцию</button>`));
   $("#fnSaveBtn").addEventListener("click",()=>{
@@ -1064,7 +1225,7 @@ function openNewFinance(){
     if(!ok)return;
     const btn=$("#fnSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Сохраняем…`;
     setTimeout(()=>{
-      DB.finance.unshift({id:uid("fn"),houseId:HOUSE_ID,type:fd.get("type"),category:fd.get("category"),amount:Math.round(amount),desc,date:new Date(fd.get("date")+"T12:00:00").getTime()});
+      DB.finance.unshift({id:uid("fn"),houseId:curHouseId(),type:fd.get("type"),category:fd.get("category"),amount:Math.round(amount),desc,date:new Date(fd.get("date")+"T12:00:00").getTime(),executor:String(fd.get("executor")||"").trim(),docName:String(fd.get("docName")||"").trim()});
       logEvent("Председатель добавил финансовую операцию: "+desc+" ("+money(amount)+")",ME.id,false);
       save();closeWindows();renderApp();toast("Операция добавлена и видна жителям");
     },300);
@@ -1073,7 +1234,7 @@ function openNewFinance(){
 
 /* ================= CRM ================= */
 function viewCRM(c){
-  if(!isChair()){c.innerHTML=`<div class="card empty"><div class="big">🔒</div>CRM доступна только председателю. Контакты жителей не показываются другим жильцам.</div>`;return;}
+  if(!canModerate()){c.innerHTML=`<div class="card empty"><div class="big">🔒</div>CRM доступна только председателю и заместителю. Контакты жителей не показываются другим жильцам.</div>`;return;}
   let list=residents().slice().sort((a,b)=>a.flat-b.flat);
   const q=UI.crmQuery.trim().toLowerCase();
   if(q)list=list.filter(u=>{
@@ -1094,10 +1255,11 @@ function viewCRM(c){
     <div class="sp"></div><span class="badge gray">показано: ${list.length} из ${residents().length}</span>
   </div>
   <div class="card" style="padding:6px 14px"><table>
-    <thead><tr><th>Квартира</th><th>Житель</th><th>Контакты</th><th>Активность</th><th>Обращений</th><th>Голосований</th><th>Статус</th></tr></thead>
+    <thead><tr><th>Квартира</th><th>Структура</th><th>Житель</th><th>Контакты</th><th>Активность</th><th>Обращений</th><th>Голосований</th><th>Статус</th></tr></thead>
     <tbody>${list.map(u=>{const ap=DB.appeals.filter(a=>a.authorId===u.id);const vt=DB.agendas.flatMap(a=>a.votes.filter(v=>v.userId===u.id)).length;return `
       <tr data-act="open-crm" data-id="${u.id}">
         <td><b>№ ${u.flat}</b></td>
+        <td class="small">${flatStructure(u)}<div class="tiny muted">${u.isOwner?"собственник":u.isRepresentative?"представитель собственника":""}</div></td>
         <td>${esc(u.name)}<div class="tiny muted">${esc(u.stance)}</div></td>
         <td class="small">${esc(u.phone)}<br><span class="muted">${esc(u.email)}</span></td>
         <td>${u.lastActiveDays===0?"сегодня":u.lastActiveDays+" дн. назад"}<div class="tiny muted">интересы: ${esc(u.interests.join(", "))}</div></td>
@@ -1120,6 +1282,8 @@ function openCRM(userId){
       <dt>Телефон</dt><dd>${esc(u.phone)}</dd>
       <dt>Email</dt><dd>${esc(u.email)}</dd>
       <dt>Регистрация</dt><dd>${u.registered?"аккаунт активирован":"не активирован"}</dd>
+      <dt>Структура дома</dt><dd>${flatStructure(u)}</dd>
+      <dt>Правовой статус</dt><dd>${u.isOwner?"Собственник помещения":u.isRepresentative?"Представитель собственника (доверенность)":"Житель"}</dd>
       <dt>Позиция (демо)</dt><dd>${esc(u.stance)}</dd>
       <dt>Активность</dt><dd>${esc({high:"высокая",medium:"средняя",low:"низкая"}[u.activity]||u.activity)} · ${u.lastActiveDays===0?"сегодня":u.lastActiveDays+" дн. назад"}</dd>
       <dt>Интересы</dt><dd>${esc(u.interests.join(", "))}</dd>
@@ -1148,8 +1312,8 @@ function viewNotifs(c){
   <div class="card" style="padding:6px 16px">${list.map(n=>`<div class="row-item ${n.read?"":"notif-unread"}" data-act="open-notif" data-id="${n.id}"><span>${n.read?"✉":"🔔"}</span><div class="grow"><div style="font-size:14px">${esc(n.text)}</div><div class="tiny muted">${fmtDateTime(n.ts)}</div></div>${n.read?"":`<span class="badge warn">новое</span>`}</div>`).join("")||`<div class="empty"><div class="big">🔔</div>У вас пока нет уведомлений</div>`}</div>`;
 }
 function viewArchive(c){
-  const done=DB.agendas.filter(a=>["accepted","rejected","completed","cancelled"].includes(a.status));
-  const archP=DB.proposals.filter(p=>["agenda","rejected","archived"].includes(p.status));
+  const done=DB.agendas.filter(a=>inHouse(a)&&["accepted","rejected","completed","cancelled"].includes(a.status));
+  const archP=DB.proposals.filter(p=>inHouse(p)&&["agenda","rejected","archived"].includes(p.status));
   c.innerHTML=`
   <h2 class="page">Архив принятых решений</h2>
   <div class="sub">Завершённые повестки дома и инициативы с итогом.</div>
@@ -1204,6 +1368,14 @@ function viewSim(c){
     <div class="kpi"><div class="label">Запусков симуляции</div><div class="value">${DB.simRuns||0}</div><div class="hint">за эту сессию демо</div></div>
     <div class="kpi"><div class="label">Событий симуляции</div><div class="value">${DB.events.filter(e=>e.sim).length}</div><div class="hint">в ленте председателя</div></div>
   </div>
+  <div class="card" style="margin-bottom:16px"><h3>🧪 Готовые сценарии демонстрации</h3>
+    <div class="small muted" style="margin-bottom:12px">Каждый сценарий выполняет цепочку действий разных участников и сразу маркирует их как демо-симуляцию.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">
+      <button class="btn ghost" data-act="scen" data-scen="1" style="flex-direction:column;align-items:flex-start;gap:4px;padding:14px"><b>Сценарий № 1</b><span class="small muted" style="font-weight:400">Повестка о видеонаблюдении: уведомления, обсуждение, голоса</span></button>
+      <button class="btn ghost" data-act="scen" data-scen="2" style="flex-direction:column;align-items:flex-start;gap:4px;padding:14px"><b>Сценарий № 2</b><span class="small muted" style="font-weight:400">Инициатива кв. 8 о велопарковке → повестка</span></button>
+      <button class="btn ghost" data-act="scen" data-scen="3" style="flex-direction:column;align-items:flex-start;gap:4px;padding:14px"><b>Сценарий № 3</b><span class="small muted" style="font-weight:400">Обращение кв. 14 → задача подрядчика → подтверждение жителя</span></button>
+      <button class="btn ghost" data-act="scen" data-scen="4" style="flex-direction:column;align-items:flex-start;gap:4px;padding:14px"><b>Сценарий № 4</b><span class="small muted" style="font-weight:400">Финансовый отчёт о ремонте освещения жителям</span></button>
+    </div></div>
   <div class="sim-box">
     <h3>🧪 Симуляция голосования</h3>
     <div class="field"><label>Повестка</label><select id="simAgenda">${votable.map(a=>`<option value="${a.id}">${esc(a.title)} (${AG_STATUS[a.status][0]})</option>`).join("")||`<option value="">нет доступных повесток</option>`}</select></div>
@@ -1350,6 +1522,620 @@ async function resetDemo(){
   toast("Демо-данные сброшены к исходному состоянию");
 }
 
+/* ================= RESIDENT CONFIRM (appeals) ================= */
+function residentConfirmBlock(a){
+  if(!ME||a.authorId!==ME.id)return "";
+  if(a.status!=="waitconfirm")return "";
+  return `<div class="card" style="margin-top:14px;background:var(--okbg);border-color:#bfe3cf"><b>Исполнитель сообщил о завершении.</b>
+  <div class="small" style="margin:4px 0 10px">Подтвердите результат или сообщите, что проблема осталась — обращение вернётся в работу.</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ok" data-act="appeal-confirm" data-id="${a.id}">✓ Проблема решена</button>
+  <button class="btn sm ghost" data-act="appeal-reopen" data-id="${a.id}">Проблема осталась</button></div></div>`;
+}
+
+/* ================= TASKS & CONTRACTORS ================= */
+function taskCounts(){
+  const list=(DB.tasks||[]).filter(t=>inHouse(t)&&(isContractor()?t.contractorId===ME.contractorId:true));
+  const c={all:list.length,new:0,assigned:0,inprogress:0,done:0,confirmed:0};
+  list.forEach(t=>{if(c[t.status]!==undefined)c[t.status]++;});
+  return {list,c};
+}
+function viewTasks(c){
+  const {list,c:CNT}=taskCounts();
+  let shown=list.slice().sort((a,b)=>(a.deadlineAt||Infinity)-(b.deadlineAt||Infinity));
+  if(UI.taskStatus!=="all")shown=shown.filter(t=>t.status===UI.taskStatus);
+  const q=(UI.taskQuery||"").toLowerCase();
+  if(q)shown=shown.filter(t=>(t.title+" "+(contractorById(t.contractorId)?.name||"")).toLowerCase().includes(q));
+  const tabs=[["all","Все",CNT.all],["new","Новые",CNT.new],["assigned","Назначены",CNT.assigned],["inprogress","В работе",CNT.inprogress],["done","Выполнено исполнителем",CNT.done],["confirmed","Подтверждено",CNT.confirmed]];
+  c.innerHTML=`
+  <h2 class="page">${isContractor()?"Мои задачи":"Задачи дома"}</h2>
+  <div class="sub">${isContractor()?"Ставьте задачу в работу и отмечайте выполнение с отчётом — председатель подтвердит результат.":"Обращения превращаются в задачи с ответственным исполнителем, сроком и подтверждённым результатом."}</div>
+  <div class="toolbar">
+    <div class="chips" style="margin:0">${tabs.map(t=>`<button class="chip ${UI.taskStatus===t[0]?"active":""}" data-act="task-filter" data-f="${t[0]}">${t[1]} <span class="badge ${UI.taskStatus===t[0]?"gold":"gray"}" style="margin-left:4px">${t[2]}</span></button>`).join("")}</div>
+    <div class="sp"></div>
+    <div class="search"><input id="taskSearch" placeholder="Поиск задач и подрядчиков…" value="${esc(UI.taskQuery||"")}"></div>
+    ${canModerate()?`<button class="btn" data-act="new-task">+ Новая задача</button>`:""}
+  </div>
+  ${shown.length?`<div class="entity-grid">${shown.map(t=>{const ctr=contractorById(t.contractorId);return `
+    <article class="entity" data-act="open-task" data-id="${t.id}">
+      <h3>${esc(t.title)}</h3><div class="desc">${esc(t.desc)}</div>
+      <div class="meta">${badge(TASK_STATUS,t.status)}${badge(AP_PRIO,t.priority||"normal")}${isOverdue(t.deadlineAt,t.status)?`<span class="badge bad">просрочено</span>`:""}${t.appealId?`<span class="badge gray">связана с обращением</span>`:""}</div>
+      <div class="small muted" style="margin-top:9px">Исполнитель: <b>${esc(ctr?ctr.name:"не назначен")}</b>${ctr?` · ⭐ ${ctr.rating}`:""}<br>Срок: ${t.deadlineAt?fmtDate(t.deadlineAt):"не установлен"} · создано ${fmtDate(t.createdAt)}</div>
+    </article>`;}).join("")}</div>`
+  :`<div class="card empty"><div class="big">🧰</div>Задач в этом статусе пока нет.</div>`}`;
+  const si=$("#taskSearch");
+  if(si)si.addEventListener("input",()=>{UI.taskQuery=si.value;const pos=si.selectionStart;viewTasks(c);const n=$("#taskSearch");if(n){n.focus();n.setSelectionRange(pos,pos);}});
+}
+function openTask(id){
+  const t=(DB.tasks||[]).find(x=>x.id===id);if(!t)return;
+  const ctr=contractorById(t.contractorId);
+  const appeal=t.appealId?DB.appeals.find(a=>a.id===t.appealId):null;
+  const mineAsCtr=isContractor()&&ME.contractorId===t.contractorId;
+  let controls="";
+  if(canModerate()){
+    controls=`<div class="card" style="margin-top:16px"><h3>Управление задачей (председатель)</h3>
+    <form id="taskChairForm">
+      <div class="field"><label>Подрядчик</label><select name="contractorId"><option value="">— не назначен —</option>${(DB.contractors||[]).filter(x=>inHouse(x)).map(x=>`<option value="${x.id}" ${t.contractorId===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field"><label>Срок</label><input name="deadlineAt" type="date" value="${t.deadlineAt?new Date(t.deadlineAt).toISOString().slice(0,10):""}"></div>
+        <div class="field"><label>Приоритет</label><select name="priority">${Object.entries(AP_PRIO).map(([k,v])=>`<option value="${k}" ${(t.priority||"normal")===k?"selected":""}>${v[0]}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label>Статус</label><select name="status">${Object.entries(TASK_STATUS).map(([k,v])=>`<option value="${k}" ${t.status===k?"selected":""}>${v[0]}</option>`).join("")}</select></div>
+      <button class="btn block">Сохранить назначение</button>
+    </form>
+    ${t.status==="done"?`<button class="btn ok block" data-act="task-confirm" data-id="${t.id}" style="margin-top:10px">✓ Подтвердить выполнение и закрыть обращение</button>`:""}
+    </div>`;
+  }
+  if(mineAsCtr){
+    controls=`<div class="card" style="margin-top:16px"><h3>Отчёт исполнителя</h3>
+    <form id="taskCtrForm">
+      <div class="field"><label>Статус работы</label><select name="status"><option value="inprogress" ${t.status==="inprogress"?"selected":""}>Взять в работу</option><option value="done" ${t.status==="done"?"selected":""}>Выполнено — отправить на подтверждение</option></select></div>
+      <div class="field"><label>Отчёт о проделанной работе</label><textarea name="report" placeholder="Что сделано, какие материалы использованы…">${esc(t.executorReport||"")}</textarea><div class="err">Для статуса «выполнено» нужен отчёт</div></div>
+      <div class="field"><label>Фото результата (необязательно)</label><input type="file" accept="image/*" id="taskPhoto"><div id="taskPhotoPrev"></div></div>
+      <button class="btn block">Отправить отчёт председателю</button>
+    </form></div>`;
+  }
+  const body=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${badge(TASK_STATUS,t.status)}${badge(AP_PRIO,t.priority||"normal")}${isOverdue(t.deadlineAt,t.status)?`<span class="badge bad">просрочено</span>`:""}</div>
+    <p style="margin:0;color:#33404f">${esc(t.desc)}</p>
+    ${t.photo?`<img class="photo-prev" src="${t.photo}" alt="Фото результата работы">`:""}
+    <dl class="kv">
+      <dt>Исполнитель</dt><dd>${esc(ctr?ctr.name:"не назначен")}${ctr?` · ⭐ ${ctr.rating}`:""}</dd>
+      ${ctr?`<dt>Контакты</dt><dd class="small">${esc(ctr.phone)} · ${esc(ctr.email)}</dd>`:""}
+      <dt>Срок</dt><dd>${t.deadlineAt?fmtDate(t.deadlineAt):"не установлен"}</dd>
+      <dt>Создано</dt><dd>${fmtDateTime(t.createdAt)} · ${esc(shortName(userName(t.createdBy)))}</dd>
+      ${appeal?`<dt>Обращение</dt><dd><button class="link-btn" data-act="open-appeal" data-id="${appeal.id}">${esc(appeal.title)}</button></dd>`:""}
+    </dl>
+    ${t.executorReport?`<div class="card" style="background:var(--sky);border-color:#cfdff2"><b>Отчёт исполнителя:</b><div style="margin-top:4px">${esc(t.executorReport)}</div></div>`:""}
+    ${controls}
+    <div class="card" style="margin-top:16px"><h3>История задачи</h3>
+      <div class="timeline">${(t.history||[]).slice().reverse().map(h=>`<div class="tl"><div style="font-weight:650;font-size:13.5px;color:var(--navy)">${esc(h.text)} <span class="tiny muted">· ${fmtDateTime(h.ts)} · ${esc(shortName(userName(h.by)))}</span></div></div>`).join("")||`<div class="empty">История пуста</div>`}</div>
+    </div>`;
+  openPanel(panelShell(t.title,body));
+  let tmpPhoto=t.photo||null;
+  const pf=$("#taskPhoto");
+  if(pf)pf.addEventListener("change",e=>{
+    const f=e.target.files[0];if(!f)return;const r=new FileReader();
+    r.onload=()=>{tmpPhoto=String(r.result);$("#taskPhotoPrev").innerHTML=`<img class="photo-prev" src="${tmpPhoto}" alt="Фото результата">`;};
+    r.readAsDataURL(f);
+  });
+  const cf=$("#taskChairForm");
+  if(cf)cf.addEventListener("submit",e=>{
+    e.preventDefault();const fd=new FormData(cf);
+    t.contractorId=fd.get("contractorId")||null;t.priority=fd.get("priority");
+    if(fd.get("deadlineAt"))t.deadlineAt=new Date(fd.get("deadlineAt")+"T23:59:59").getTime();
+    const ns=fd.get("status");
+    if(ns!==t.status)t.history.push({ts:now(),by:ME.id,text:"Статус изменён на «"+(TASK_STATUS[ns]?.[0]||ns)+"»"});
+    t.status=ns;
+    const nc=contractorById(t.contractorId);
+    t.history.push({ts:now(),by:ME.id,text:"Назначение обновлено"+(nc?": "+nc.name:"")});
+    if(nc&&nc.id==="ct-lift")notify("u-ctr1","Вам назначена задача «"+t.title+"»","task",t.id);
+    logEvent("Председатель обновил задачу «"+t.title+"»",ME.id,false);
+    save();openTask(t.id);renderFrame();toast("Задача обновлена");
+  });
+  const kf=$("#taskCtrForm");
+  if(kf)kf.addEventListener("submit",e=>{
+    e.preventDefault();clearErrs(kf);const fd=new FormData(kf);
+    const st=fd.get("status"),rep=String(fd.get("report")||"").trim();
+    const btn=kf.querySelector("button");
+    if(st==="done"&&rep.length<8){fieldErr(kf.querySelector("[name=report]"),"Для статуса «выполнено» нужен содержательный отчёт");return;}
+    btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Отправляем…`;
+    setTimeout(()=>{
+      t.status=st;if(rep)t.executorReport=rep;if(tmpPhoto)t.photo=tmpPhoto;
+      t.history.push({ts:now(),by:ME.id,text:st==="done"?"Исполнитель отметил выполнение и приложил отчёт":"Задача взята в работу"+(rep?": "+rep:"")});
+      if(st==="done"&&t.appealId){
+        const ap=DB.appeals.find(a=>a.id===t.appealId);
+        if(ap){ap.status="waitconfirm";ap.history.push({ts:now(),by:ME.id,status:"waitconfirm",text:"Исполнитель сообщил о выполнении («"+t.title+"»). Ожидается подтверждение жителя."});
+          notify(ap.authorId,"По обращению «"+ap.title+"» исполнитель сообщил о выполнении. Подтвердите результат.","appeal",ap.id);}
+      }
+      DB.users.filter(u=>u.role==="chair"||u.role==="deputy").forEach(u=>notify(u.id,"Подрядчик обновил задачу «"+t.title+"»: "+(TASK_STATUS[st]?.[0]||st),"task",t.id));
+      logEvent("Исполнитель обновил задачу «"+t.title+"»",ME.id,false);
+      save();openTask(t.id);toast("Отчёт отправлен председателю");
+    },350);
+  });
+}
+function openNewTask(prefillAppealId){
+  if(!canModerate()){toast("Задачи создаёт председатель или заместитель",true);return;}
+  openModal(modalShell("Новая задача",`
+  <form id="taskForm">
+    <div class="field"><label>Название задачи</label><input name="title" placeholder="Например: Заменить светильник на 3 этаже"><div class="err">Укажите название задачи</div></div>
+    <div class="field"><label>Описание работ</label><textarea name="desc" placeholder="Что нужно сделать, где, какие материалы…"></textarea><div class="err">Добавьте описание работ</div></div>
+    <div class="field"><label>Связанное обращение</label><select name="appealId"><option value="">— без обращения —</option>${DB.appeals.filter(a=>inHouse(a)&&!["done","closed"].includes(a.status)).map(a=>`<option value="${a.id}" ${prefillAppealId===a.id?"selected":""}>${esc(a.title)} (кв. ${userById(a.authorId)?.flat||"—"})</option>`).join("")}</select></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Подрядчик</label><select name="contractorId"><option value="">— назначить позже —</option>${(DB.contractors||[]).filter(x=>inHouse(x)).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></div>
+      <div class="field"><label>Приоритет</label><select name="priority">${Object.entries(AP_PRIO).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join("")}</select></div>
+    </div>
+    <div class="field"><label>Срок выполнения</label><input name="deadlineAt" type="date" value="${new Date(now()+3*dayMs).toISOString().slice(0,10)}"></div>
+  </form>`,
+  `<button class="btn ghost" data-act="close-modal">Отмена</button><button class="btn" id="taskSaveBtn">Создать задачу</button>`));
+  $("#taskSaveBtn").addEventListener("click",()=>{
+    const f=$("#taskForm");clearErrs(f);const fd=new FormData(f);
+    const title=String(fd.get("title")||"").trim(),desc=String(fd.get("desc")||"").trim();let ok=true;
+    if(title.length<5){fieldErr(f.querySelector("[name=title]"),"Укажите название (минимум 5 символов)");ok=false;}
+    if(desc.length<10){fieldErr(f.querySelector("[name=desc]"),"Добавьте описание работ");ok=false;}
+    if(!ok)return;
+    const btn=$("#taskSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Создаём…`;
+    setTimeout(()=>{
+      const ctr=contractorById(fd.get("contractorId"));
+      const t={id:uid("tk"),houseId:curHouseId(),title,desc,appealId:fd.get("appealId")||null,contractorId:fd.get("contractorId")||null,status:ctr?"assigned":"new",priority:fd.get("priority"),deadlineAt:fd.get("deadlineAt")?new Date(fd.get("deadlineAt")+"T23:59:59").getTime():null,createdAt:now(),createdBy:ME.id,executorReport:"",photo:null,history:[{ts:now(),by:ME.id,text:"Задача создана"+(ctr?" · исполнитель: "+ctr.name:"")}]};
+      DB.tasks.unshift(t);
+      if(t.appealId){
+        const ap=DB.appeals.find(a=>a.id===t.appealId);
+        if(ap){ap.status="assigned";if(ctr)ap.executor=ctr.name;ap.history.push({ts:now(),by:ME.id,status:"assigned",text:"Создана задача «"+title+"»"+(ctr?" · исполнитель: "+ctr.name:"")});notify(ap.authorId,"По обращению «"+ap.title+"» создана задача и назначен исполнитель.","appeal",ap.id);}
+      }
+      if(t.contractorId==="ct-lift")notify("u-ctr1","Новая задача «"+title+"»","task",t.id);
+      logEvent("Председатель создал задачу «"+title+"»",ME.id,false);
+      save();closeWindows();UI.section="tasks";renderApp();toast("Задача создана");
+    },350);
+  });
+}
+function viewContractors(c){
+  const list=(DB.contractors||[]).filter(x=>inHouse(x));
+  c.innerHTML=`
+  <h2 class="page">Подрядчики и исполнители</h2>
+  <div class="sub">Справочник подрядчиков дома: контакты, услуги, оценка качества и история работ по задачам.</div>
+  <div class="toolbar"><div class="sp"></div><button class="btn" data-act="new-contractor">+ Добавить подрядчика</button></div>
+  <div class="entity-grid">${list.map(ct=>{const ts=(DB.tasks||[]).filter(t=>t.contractorId===ct.id);const done=ts.filter(t=>["done","confirmed"].includes(t.status)).length;return `
+    <article class="entity" style="cursor:default">
+      <h3>${esc(ct.name)}</h3><div class="desc">${esc(ct.services||"—")}</div>
+      <div class="meta"><span class="badge gold">⭐ ${ct.rating||"—"}</span><span class="badge gray">задач: ${ts.length}</span><span class="badge ok">выполнено: ${done}</span></div>
+      <div class="small muted" style="margin-top:9px">Контакт: ${esc(ct.contact||"—")}<br>${esc(ct.phone||"")} · ${esc(ct.email||"")}<br><span class="tiny">${esc(ct.note||"")}</span></div>
+      ${ts.length?`<div style="margin-top:8px">${ts.slice(0,3).map(t=>`<div class="row-item" data-act="open-task" data-id="${t.id}"><div class="grow"><div class="t" style="font-size:13px">${esc(t.title)}</div></div>${badge(TASK_STATUS,t.status)}</div>`).join("")}</div>`:""}
+    </article>`;}).join("")||`<div class="card empty">Подрядчиков пока нет</div>`}</div>`;
+}
+function openNewContractor(){
+  if(!canModerate()){toast("Подрядчиков добавляет председатель или заместитель",true);return;}
+  openModal(modalShell("Новый подрядчик",`
+  <form id="ctForm">
+    <div class="field"><label>Название организации</label><input name="name" placeholder="Например: ООО «СанТехСервис»"><div class="err">Укажите название</div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Контактное лицо</label><input name="contact" placeholder="Имя ответственного"></div>
+      <div class="field"><label>Телефон</label><input name="phone" placeholder="+7 ..."></div>
+    </div>
+    <div class="field"><label>Email</label><input name="email" type="email" placeholder="office@company.ru"></div>
+    <div class="field"><label>Услуги</label><input name="services" placeholder="Сантехника, электрика, уборка…"></div>
+    <div class="field"><label>Оценка качества (1–5)</label><input name="rating" type="number" min="1" max="5" step="0.1" placeholder="4.5"></div>
+    <div class="field"><label>Примечание (договор, условия)</label><input name="note" placeholder="Договор №…, действует до…"></div>
+  </form>`,
+  `<button class="btn ghost" data-act="close-modal">Отмена</button><button class="btn" id="ctSaveBtn">Добавить подрядчика</button>`));
+  $("#ctSaveBtn").addEventListener("click",()=>{
+    const f=$("#ctForm");clearErrs(f);const fd=new FormData(f);
+    const name=String(fd.get("name")||"").trim();
+    if(name.length<3){fieldErr(f.querySelector("[name=name]"),"Укажите название подрядчика");return;}
+    const btn=$("#ctSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Сохраняем…`;
+    setTimeout(()=>{
+      DB.contractors.unshift({id:uid("ct"),houseId:curHouseId(),name,contact:String(fd.get("contact")||"").trim(),phone:String(fd.get("phone")||"").trim(),email:String(fd.get("email")||"").trim(),services:String(fd.get("services")||"").trim(),rating:Number(fd.get("rating")||0)||null,note:String(fd.get("note")||"").trim()});
+      logEvent("Председатель добавил подрядчика «"+name+"»",ME.id,false);
+      save();closeWindows();renderApp();toast("Подрядчик добавлен в справочник");
+    },300);
+  });
+}
+
+/* ================= DOCUMENTS ================= */
+function docVisible(d){return d.access!=="chair"||canModerate()||d.authorId===ME.id;}
+function viewDocs(c){
+  let list=(DB.documents||[]).filter(d=>inHouse(d)&&docVisible(d)).sort((a,b)=>b.date-a.date);
+  const cats=["all",...DOC_CATS];
+  if(UI.docCat!=="all")list=list.filter(d=>d.category===UI.docCat);
+  const q=(UI.docQuery||"").toLowerCase();
+  if(q)list=list.filter(d=>(d.title+" "+d.category).toLowerCase().includes(q));
+  c.innerHTML=`
+  <h2 class="page">Документы дома</h2>
+  <div class="sub">Единый архив: протоколы, сметы, договоры, акты и отчёты. Документы с доступом «только администрация» не показываются жителям.</div>
+  <div class="toolbar">
+    <div class="chips" style="margin:0">${cats.map(x=>`<button class="chip ${UI.docCat===x?"active":""}" data-act="doc-filter" data-f="${esc(x)}">${x==="all"?"Все":esc(x)}</button>`).join("")}</div>
+    <div class="sp"></div>
+    <div class="search"><input id="docSearch" placeholder="Поиск документов…" value="${esc(UI.docQuery||"")}"></div>
+    ${canModerate()?`<button class="btn" data-act="new-doc">+ Добавить документ</button>`:""}
+  </div>
+  ${list.length?`<div class="entity-grid">${list.map(d=>`
+    <article class="entity" data-act="open-doc" data-id="${d.id}">
+      <h3>${esc(d.title)}</h3>
+      <div class="meta"><span class="badge gray">${esc(d.category)}</span><span class="badge gray">версия ${d.version||1}</span>${d.access==="chair"?`<span class="badge violet">только администрация</span>`:`<span class="badge ok">для всех жителей</span>`}</div>
+      <div class="small muted" style="margin-top:9px">${fmtDate(d.date)} · ${esc(shortName(userName(d.authorId)))} · ${esc(d.size||"")}</div>
+    </article>`).join("")}</div>`
+  :`<div class="card empty"><div class="big">🗂</div>В этой категории документов пока нет.</div>`}`;
+  const si=$("#docSearch");
+  if(si)si.addEventListener("input",()=>{UI.docQuery=si.value;const pos=si.selectionStart;viewDocs(c);const n=$("#docSearch");if(n){n.focus();n.setSelectionRange(pos,pos);}});
+}
+function openDoc(id){
+  const d=(DB.documents||[]).find(x=>x.id===id);if(!d)return;
+  const isImg=d.data&&String(d.data).startsWith("data:image");
+  const body=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><span class="badge gray">${esc(d.category)}</span><span class="badge gray">версия ${d.version||1}</span>${d.access==="chair"?`<span class="badge violet">только администрация</span>`:`<span class="badge ok">для всех жителей</span>`}</div>
+    ${isImg?`<img class="photo-prev" src="${d.data}" alt="Документ">`:""}
+    ${d.body?`<p style="margin:8px 0;color:#33404f;white-space:pre-wrap">${esc(d.body)}</p>`:""}
+    <dl class="kv"><dt>Дата публикации</dt><dd>${fmtDate(d.date)}</dd><dt>Автор</dt><dd>${esc(userName(d.authorId))}</dd><dt>Размер / тип</dt><dd>${esc(d.size||"—")}</dd></dl>
+    ${d.data&&!isImg?`<a class="btn ghost sm" href="${d.data}" download="${esc(d.title).replace(/[^\wа-яё-]+/gi,"_")}">⬇ Скачать файл</a>`:""}
+    ${canModerate()?`<div class="card" style="margin-top:16px"><h3>Новая версия документа</h3>
+      <div class="field"><input type="file" id="docNewVerFile" accept="image/*,.pdf,.txt"><div class="small muted" style="margin-top:5px">Загрузка увеличит версию и сохранит предыдущую в истории.</div></div>
+      <button class="btn sm" data-act="doc-new-version" data-id="${d.id}">Загрузить новую версию</button>
+      ${(d.history&&d.history.length)?`<div class="small muted" style="margin-top:10px">История версий:<br>${d.history.map(h=>`версия ${h.version} · ${fmtDateTime(h.ts)} · ${esc(shortName(userName(h.by)))}`).join("<br>")}</div>`:""}
+    </div>`:""}`;
+  openPanel(panelShell(d.title,body));
+}
+let docUploadData=null,docUploadName="";
+function openNewDoc(){
+  if(!canModerate()){toast("Документы загружает председатель или заместитель",true);return;}
+  docUploadData=null;docUploadName="";
+  openModal(modalShell("Добавить документ",`
+  <form id="docForm">
+    <div class="field"><label>Название документа</label><input name="title" placeholder="Например: Акт выполненных работ по освещению"><div class="err">Укажите название</div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Категория</label><select name="category">${DOC_CATS.map(x=>`<option>${x}</option>`).join("")}</select></div>
+      <div class="field"><label>Доступ</label><select name="access"><option value="all">Все жители дома</option><option value="chair">Только администрация</option></select></div>
+    </div>
+    <div class="field"><label>Краткое содержание</label><textarea name="body" placeholder="Что это за документ, ключевые цифры и сроки…"></textarea></div>
+    <div class="field"><label>Файл (необязательно в демо)</label><input type="file" id="docFile" accept="image/*,.pdf,.txt"><div id="docFilePrev"></div><div class="small muted" style="margin-top:4px">В демо файл хранится локально в браузере; в боевой версии — в защищённом объектном хранилище с проверкой типа и размера.</div></div>
+  </form>`,
+  `<button class="btn ghost" data-act="close-modal">Отмена</button><button class="btn" id="docSaveBtn">Опубликовать документ</button>`));
+  $("#docFile").addEventListener("change",e=>{
+    const f=e.target.files[0];if(!f)return;docUploadName=f.name;
+    const r=new FileReader();
+    r.onload=()=>{docUploadData=String(r.result);$("#docFilePrev").innerHTML=String(docUploadData).startsWith("data:image")?`<img class="photo-prev" src="${docUploadData}" alt="Файл документа">`:`<span class="badge gray" style="margin-top:6px">📎 ${esc(f.name)}</span>`;};
+    r.readAsDataURL(f);
+  });
+  $("#docSaveBtn").addEventListener("click",()=>{
+    const f=$("#docForm");clearErrs(f);const fd=new FormData(f);
+    const title=String(fd.get("title")||"").trim();
+    if(title.length<5){fieldErr(f.querySelector("[name=title]"),"Укажите название документа");return;}
+    const btn=$("#docSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Публикуем…`;
+    setTimeout(()=>{
+      const d={id:uid("dc"),houseId:curHouseId(),title,category:fd.get("category"),access:fd.get("access"),body:String(fd.get("body")||"").trim(),authorId:ME.id,date:now(),version:1,data:docUploadData,size:docUploadName?("Файл: "+docUploadName):"текстовая запись",history:[]};
+      DB.documents.unshift(d);
+      if(d.access==="all")notifyAll("Новый документ дома: «"+title+"»","document",d.id,ME.id);
+      logEvent("Председатель опубликовал документ «"+title+"»",ME.id,false);
+      save();closeWindows();UI.section="docs";renderApp();toast("Документ опубликован в архиве дома");
+    },350);
+  });
+}
+
+/* ================= ANALYTICS & ASSISTANT ================= */
+function donutSVG(entries,size){
+  const total=entries.reduce((s,e)=>s+e.value,0)||1;
+  const r=34,c=2*Math.PI*r;let off=0;
+  const segs=entries.filter(e=>e.value>0).map(e=>{
+    const frac=e.value/total,len=frac*c;
+    const s=`<circle cx="50" cy="50" r="${r}" fill="none" stroke="${e.color}" stroke-width="15" stroke-dasharray="${len} ${c-len}" stroke-dashoffset="${-off}" transform="rotate(-90 50 50)"/>`;
+    off+=len;return s;
+  }).join("");
+  return `<svg viewBox="0 0 100 100" width="${size||170}" height="${size||170}" role="img" aria-label="Диаграмма"><circle cx="50" cy="50" r="${r}" fill="none" stroke="#eef1f5" stroke-width="15"/>${segs}<text x="50" y="48" text-anchor="middle" font-size="17" font-weight="800" fill="#16324f">${total}</text><text x="50" y="62" text-anchor="middle" font-size="8.5" fill="#667085">всего</text></svg>`;
+}
+function viewAnalytics(c){
+  const ags=DB.agendas.filter(a=>inHouse(a)&&a.status!=="draft");
+  const part=ags.map(a=>({a,p:participation(a)})).sort((x,y)=>y.p-x.p);
+  const aps=DB.appeals.filter(inHouse);
+  const byCat={};aps.forEach(a=>{byCat[a.category]=(byCat[a.category]||0)+1;});
+  const catRows=Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
+  const maxCat=catRows.length?catRows[0][1]:1;
+  const stColors={new:"#b98a2f",inwork:"#2f6fb4",assigned:"#5b4b8a",waiting:"#e08a2e",materials:"#d97b29",waitconfirm:"#7b6bb3",done:"#1f7a4d",closed:"#9fb0c3",rejected:"#b42318"};
+  const stEntries=Object.keys(AP_STATUS).map(k=>({label:AP_STATUS[k][0],value:aps.filter(a=>a.status===k).length,color:stColors[k]||"#999"})).filter(e=>e.value>0);
+  const inc=DB.finance.filter(f=>inHouse(f)&&f.type==="income").reduce((s,f)=>s+f.amount,0);
+  const exp=DB.finance.filter(f=>inHouse(f)&&f.type==="expense").reduce((s,f)=>s+f.amount,0);
+  const byFin={};DB.finance.filter(f=>inHouse(f)&&f.type==="expense").forEach(f=>{byFin[f.category]=(byFin[f.category]||0)+f.amount;});
+  const finRows=Object.entries(byFin).sort((a,b)=>b[1]-a[1]);const maxFin=finRows.length?finRows[0][1]:1;
+  const inactive=residents().filter(u=>u.lastActiveDays>14);
+  const repeated=catRows.filter(([,n])=>n>=2);
+  c.innerHTML=`
+  <h2 class="page">Аналитика дома</h2>
+  <div class="sub">Расчёты строятся только из данных текущего дома (${esc(curHouse().name)}). Нажмите на строку — откроется карточка объекта.</div>
+  <div class="two-col" style="margin-top:0">
+    <div class="card"><h3>Участие жителей по повесткам</h3>
+      ${part.map(x=>`<div class="row-item" data-act="open-agenda" data-id="${x.a.id}"><div class="grow"><div class="t" style="font-size:13.5px">${esc(x.a.title)}</div><div class="progress" style="margin-top:5px"><i style="width:${x.p}%"></i></div><div class="tiny muted">${voteResults(x.a).voted} из ${residents().length} · ${x.p}%</div></div>${badge(AG_STATUS,x.a.status)}</div>`).join("")||`<div class="empty">Повесток пока нет</div>`}
+    </div>
+    <div class="card"><h3>Обращения по статусам</h3>
+      <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${donutSVG(stEntries)}
+      <div class="small" style="display:grid;gap:5px">${stEntries.map(e=>`<span><i style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${e.color};margin-right:7px"></i>${esc(e.label)} — <b>${e.value}</b></span>`).join("")||"Нет обращений"}</div></div>
+      <h3 style="margin-top:18px">Обращения по категориям</h3>
+      <div class="cat-bars">${catRows.map(([cat,n])=>`<div class="cb-row"><span>${esc(cat)}</span><span class="cb-track"><span class="cb-fill" style="display:block;width:${Math.round(n/maxCat*100)}%"></span></span><b>${n}</b></div>`).join("")||`<div class="empty">Обращений пока нет</div>`}</div>
+      ${repeated.length?`<div class="small" style="margin-top:10px;color:var(--warn)"><b>Повторяющиеся темы:</b> ${repeated.map(([cat,n])=>`${esc(cat)} — ${n} раз(а)`).join("; ")}</div>`:""}
+    </div>
+  </div>
+  <div class="two-col">
+    <div class="card"><h3>Финансы: структура расходов</h3>
+      <div class="small muted" style="margin-bottom:8px">Поступления: <b style="color:var(--ok)">${money(inc)}</b> · Расходы: <b style="color:var(--bad)">${money(exp)}</b> · Баланс: <b>${money(inc-exp)}</b></div>
+      <div class="cat-bars">${finRows.map(([cat,sum])=>`<div class="cb-row"><span>${esc(cat)}</span><span class="cb-track"><span class="cb-fill" style="display:block;width:${Math.round(sum/maxFin*100)}%"></span></span><b>${money(sum)}</b></div>`).join("")||`<div class="empty">Расходов пока нет</div>`}</div>
+    </div>
+    <div class="card"><h3>Малоактивные квартиры (${inactive.length})</h3>
+      <div class="small muted" style="margin-bottom:8px">Не проявляли активности больше 14 дней — кандидаты на персональное напоминание, а не на общий спам.</div>
+      ${inactive.map(u=>`<div class="row-item" data-act="open-crm" data-id="${u.id}">${avatar(u)}<div class="grow"><div class="t" style="font-size:13.5px">Квартира № ${u.flat} · ${esc(shortName(u.name))}</div><div class="tiny muted">${flatStructure(u)} · последняя активность ${u.lastActiveDays} дн. назад</div></div><span class="badge warn">малоактивен</span></div>`).join("")||`<div class="empty">Все квартиры активны ✓</div>`}
+    </div>
+  </div>`;
+}
+function assistantAnswer(qRaw){
+  const q=String(qRaw||"").toLowerCase();
+  const aps=DB.appeals.filter(inHouse);
+  const open=aps.filter(a=>!["done","closed","rejected"].includes(a.status));
+  const src="Источник: данные обращений дома «"+curHouse().name+"» · период: вся демонстрационная модель";
+  if(/не закрыт|открыт|обращ/.test(q)){
+    return {title:"Незакрытые обращения",body:open.length?`Незакрыто обращений: <b>${open.length}</b> из ${aps.length}.<br>${open.slice(0,6).map(a=>`• «${esc(a.title)}» — ${AP_STATUS[a.status]?.[0]||a.status}${isOverdue(a.deadlineAt,a.status)?` · <b style="color:var(--bad)">просрочено</b>`:""}`).join("<br>")}`:`Все обращения закрыты ✓`,sources:src};
+  }
+  if(/повтор/.test(q)){
+    const by={};aps.forEach(a=>{by[a.category]=(by[a.category]||0)+1;});
+    const rows=Object.entries(by).filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1]);
+    return {title:"Повторяющиеся проблемы",body:rows.length?rows.map(([cat,n])=>`• <b>${esc(cat)}</b> — ${n} обращ.`).join("<br>")+"<br>Рекомендация: системная мера дешевле разовых ремонтов — вынести самой частой категории отдельную повестку.":`Повторяющихся категорий пока нет.`,sources:src+" · группировка по категориям обращений"};
+  }
+  if(/инициатив/.test(q)){
+    const top=DB.proposals.filter(inHouse).slice().sort((a,b)=>b.supports.length-a.supports.length).slice(0,4);
+    return {title:"Самые поддержанные инициативы",body:top.length?top.map(p=>`• «${esc(p.title)}» — ${p.supports.length} поддержали · статус: ${PROP_STATUS[p.status]?.[0]||p.status}`).join("<br>"):`Инициатив пока нет.`,sources:"Источник: инициативы и их поддержки в текущем доме"};
+  }
+  if(/не ознакомились|прочитал|объяв/.test(q)&&!/проект|подготовь|напиши/.test(q)){
+    const n=DB.news.filter(inHouse).sort((a,b)=>(b.pinned-a.pinned)||(b.createdAt-a.createdAt))[0];
+    if(!n)return {title:"Объявления",body:"Объявлений пока нет.",sources:"Источник: новости дома"};
+    const unread=residents().filter(u=>!n.reads.includes(u.id));
+    return {title:"Кто не ознакомился с последним объявлением",body:`«${esc(n.title)}» прочитали ${n.reads.length} из ${residents().length}.<br>Не ознакомились: ${unread.map(u=>"кв. "+u.flat).join(", ")||"никого ✓"}.`,sources:"Источник: отметки «Ознакомлен» по объявлению · период: последнее объявление в ленте"};
+  }
+  if(/задач|просроч/.test(q)){
+    const ts=(DB.tasks||[]).filter(inHouse);
+    const od=ts.filter(t=>isOverdue(t.deadlineAt,t.status));
+    return {title:"Задачи и сроки",body:`Задач всего: ${ts.length}. В работе/назначено: ${ts.filter(t=>["assigned","inprogress"].includes(t.status)).length}.<br>${od.length?`<b style="color:var(--bad)">Просрочено: ${od.length}</b><br>${od.map(t=>`• «${esc(t.title)}» — срок ${fmtDate(t.deadlineAt)}`).join("<br>")}`:`Просроченных задач нет ✓`}`,sources:"Источник: реестр задач дома и их сроки"};
+  }
+  if(/расход|финанс|деньг/.test(q)){
+    const ops=DB.finance.filter(inHouse).sort((a,b)=>a.date-b.date);
+    if(ops.length<4)return {title:"Финансы",body:"Мало операций для сравнения периодов.",sources:"Источник: финансовые операции дома"};
+    const half=Math.floor(ops.length/2);
+    const sum=arr=>arr.reduce((s,f)=>s+(f.type==="expense"?f.amount:0),0);
+    const s1=sum(ops.slice(0,half)),s2=sum(ops.slice(half));
+    const pct=s1?Math.round((s2-s1)/s1*100):0;
+    return {title:"Динамика расходов",body:`Расходы первой половины периода: ${money(s1)}; второй половины: ${money(s2)}.<br>Изменение: <b>${pct>=0?"+":""}${pct}%</b> ${pct>10?"— расходы растут, проверьте крупнейшие статьи в разделе «Финансы».":pct<-10?"— расходы снижаются.":"— динамика спокойная."}`,sources:"Источник: финансовые операции дома, сравнение двух половин выборки"};
+  }
+  if(/сводк|месяц|отчёт|отчет/.test(q)){
+    return {title:"Сводка за период демонстрации",body:`Дом: ${esc(curHouse().name)}<br>• Обращений: ${aps.length} (незакрыто ${open.length})<br>• Повесток: ${DB.agendas.filter(inHouse).length}, активных голосований: ${DB.agendas.filter(a=>inHouse(a)&&a.status==="voting").length}<br>• Инициатив: ${DB.proposals.filter(inHouse).length}<br>• Задач: ${(DB.tasks||[]).filter(inHouse).length}, просрочено: ${(DB.tasks||[]).filter(t=>inHouse(t)&&isOverdue(t.deadlineAt,t.status)).length}<br>• Новостей: ${DB.news.filter(inHouse).length}`,sources:"Источник: все модули текущего дома · период: демонстрационная модель"};
+  }
+  if(/проект объявления|подготовь объявление|напиши объявление|черновик/.test(q)){
+    const draft=`Уважаемые жители дома № 15!\n\nСообщаем: ${open.length?"по обращению жителей ведутся работы — статус и сроки можно посмотреть в разделе «Обращения».":"все обращения дома закрыты, спасибо за активность!"}\n\nПросим ознакомиться с активными повестками в разделе «Повестка» и принять участие в голосованиях — ваше мнение учитывается.\n\nС уважением,\nпредседатель дома`;
+    return {title:"Проект объявления (черновик)",body:`<textarea id="asstDraft" style="width:100%;min-height:130px;padding:11px;border:1px solid var(--line);border-radius:11px">${esc(draft)}</textarea><div class="small muted" style="margin-top:6px">Отредактируйте текст и опубликуйте вручную в разделе «Новости» — помощник сам ничего не публикует.</div>`,sources:"Сформировано из шаблона по текущим данным дома (незакрытые обращения: "+open.length+")"};
+  }
+  return {title:"Что я умею",body:`Спросите, например:<br>• «Какие обращения не закрыты?»<br>• «Какие проблемы повторяются?»<br>• «Какие инициативы получили больше поддержки?»<br>• «Кто не ознакомился с последним объявлением?»<br>• «Какие задачи просрочены?»<br>• «Как изменились расходы?»<br>• «Подготовь сводку» или «Подготовь проект объявления»`,sources:"Демо-режим: ответы строятся запросами к данным текущего дома; Windows/Mac не влияет."};
+}
+function viewAssistant(c){
+  if(!canModerate()){c.innerHTML=`<div class="card empty"><div class="big">🔒</div>Помощник доступен председателю и заместителю.</div>`;return;}
+  const presets=[["Какие обращения не закрыты?","📋 Незакрытые обращения"],["Какие проблемы повторяются чаще всего?","🔁 Повторяющиеся проблемы"],["Какие инициативы получили наибольшую поддержку?","💡 Топ инициатив"],["Кто не ознакомился с последним объявлением?","👀 Не ознакомились"],["Какие задачи просрочены?","⛔ Просроченные задачи"],["Как изменились расходы?","💰 Динамика расходов"],["Подготовь сводку за месяц","📄 Сводка"],["Подготовь проект объявления для жителей","✍️ Проект объявления"]];
+  const ans=UI.asstAnswer;
+  c.innerHTML=`
+  <h2 class="page">Интеллектуальный помощник председателя</h2>
+  <div class="sub">Отвечает по данным <b>текущего дома</b>, к которым у вас есть доступ, и показывает источники. Помощник ничего не меняет сам — решения и публикации только после вашего подтверждения. В демо ответы строятся аналитическими запросами к модели данных; в боевой версии тот же интерфейс подключается к языковой модели через backend.</div>
+  <div class="chips">${presets.map(p=>`<button class="chip" data-act="asst-q" data-q="${esc(p[0])}">${p[1]}</button>`).join("")}</div>
+  <form id="asstForm" class="toolbar" style="margin-bottom:14px">
+    <input class="inp" id="asstInput" placeholder="Например: какие задачи просрочены?" style="flex:1;min-width:220px" value="${esc(UI.asstText||"")}">
+    <button class="btn">Спросить</button>
+  </form>
+  <div id="asstOut">${ans?`<div class="card"><h3>${esc(ans.title)}</h3><div style="color:#33404f">${ans.body}</div><div class="tiny muted" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">${esc(ans.sources)}</div></div>`:`<div class="card empty"><div class="big">🤖</div>Выберите готовый запрос выше или напишите свой.</div>`}</div>`;
+  $("#asstForm").addEventListener("submit",e=>{
+    e.preventDefault();const v=$("#asstInput").value;UI.asstText=v;UI.asstAnswer=assistantAnswer(v);viewAssistant(c);
+  });
+}
+
+/* ================= RECEPTION ================= */
+const MSG_KIND={question:"Вопрос",proposal:"Предложение",problem:"Проблема",document:"Запрос документа"};
+const MSG_STATUS={new:["Новое","warn"],inwork:["В работе","violet"],answered:["Отвечено","ok"],closed:["Закрыто","gray"]};
+function viewReception(c){
+  let list=(DB.messages||[]).filter(inHouse).sort((a,b)=>b.createdAt-a.createdAt);
+  if(!canModerate())list=list.filter(m=>m.authorId===ME.id);
+  c.innerHTML=`
+  <h2 class="page">Цифровая приёмная председателя</h2>
+  <div class="sub">${canModerate()?"Единый центр входящих сообщений жителей. Внутренние комментарии видите только вы — житель их не получает.":"Направляйте вопросы, предложения и проблемы председателю и следите за ответами."}</div>
+  <div class="toolbar"><div class="sp"></div><button class="btn" data-act="new-message">✉️ Написать председателю</button></div>
+  ${list.length?`<div class="entity-grid">${list.map(m=>`
+    <article class="entity" data-act="open-message" data-id="${m.id}">
+      <div class="desc" style="-webkit-line-clamp:4">${esc(m.text)}</div>
+      <div class="meta">${badge(MSG_STATUS,m.status)}<span class="badge gray">${esc(MSG_KIND[m.kind]||m.kind)}</span>${m.attachments?.length?`<span class="badge gray">📎 ${m.attachments.length}</span>`:""}</div>
+      <div class="small muted" style="margin-top:9px">${canModerate()?`Житель кв. ${userById(m.authorId)?.flat||"—"} · ${esc(shortName(userName(m.authorId)))} · `:""}${fmtDateTime(m.createdAt)}</div>
+    </article>`).join("")}</div>`
+  :`<div class="card empty"><div class="big">✉️</div>Сообщений пока нет.</div>`}`;
+}
+function openMessage(id){
+  const m=(DB.messages||[]).find(x=>x.id===id);if(!m)return;
+  const body=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${badge(MSG_STATUS,m.status)}<span class="badge gray">${esc(MSG_KIND[m.kind]||m.kind)}</span></div>
+    <p style="margin:0;color:#33404f;white-space:pre-wrap">${esc(m.text)}</p>
+    ${m.attachments?.length?`<div style="margin-top:8px">${m.attachments.map(f=>`<span class="badge gray" style="margin:2px 2px 2px 0">📎 ${esc(f)}</span>`).join("")}</div>`:""}
+    <dl class="kv"><dt>Автор</dt><dd>${esc(userName(m.authorId))}${userById(m.authorId)?.flat?` · кв. ${userById(m.authorId).flat}`:""}</dd><dt>Отправлено</dt><dd>${fmtDateTime(m.createdAt)}</dd></dl>
+    ${m.answer?`<div class="card" style="background:var(--sky);border-color:#cfdff2"><b>Ответ председателя:</b><div style="margin-top:4px">${esc(m.answer)}</div></div>`:""}
+    ${canModerate()?`<div class="card" style="margin-top:16px"><h3>Ответить (председатель)</h3>
+      <form id="msgForm">
+        <div class="field"><label>Статус</label><select name="status">${Object.entries(MSG_STATUS).map(([k,v])=>`<option value="${k}" ${m.status===k?"selected":""}>${v[0]}</option>`).join("")}</select></div>
+        <div class="field"><label>Ответ жителю</label><textarea name="answer" placeholder="Текст ответа…">${esc(m.answer||"")}</textarea></div>
+        <div class="field"><label>Внутренний комментарий (житель не видит)</label><textarea name="internalNote" placeholder="Служебная заметка для себя/заместителя…">${esc(m.internalNote||"")}</textarea></div>
+        <button class="btn block">Сохранить и уведомить жителя</button>
+      </form></div>`:""}`;
+  openPanel(panelShell("Сообщение в приёмную",body));
+  const f=$("#msgForm");
+  if(f)f.addEventListener("submit",e=>{
+    e.preventDefault();const fd=new FormData(f);
+    m.status=fd.get("status");m.answer=String(fd.get("answer")||"").trim();m.internalNote=String(fd.get("internalNote")||"").trim();
+    if(m.answer)notify(m.authorId,"Председатель ответил в приёмной: "+m.text.slice(0,60)+"…","message",m.id);
+    logEvent("Председатель обработал сообщение приёмной ("+(MSG_STATUS[m.status]?.[0]||m.status)+")",ME.id,false);
+    save();closePanel();renderApp();toast("Сообщение сохранено, житель уведомлён");
+  });
+}
+let msgAttachNames=[];
+function openNewMessage(){
+  msgAttachNames=[];
+  openModal(modalShell("Сообщение председателю",`
+  <form id="msgNewForm">
+    <div class="field"><label>Тип сообщения</label><select name="kind">${Object.entries(MSG_KIND).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></div>
+    <div class="field"><label>Ваш вопрос или предложение</label><textarea name="text" placeholder="Здравствуйте! Подскажите, пожалуйста…"></textarea><div class="err">Напишите текст сообщения</div></div>
+    <div class="field"><label>Вложения (необязательно)</label><input type="file" id="msgFiles" multiple><div id="msgFileNames" class="small muted" style="margin-top:5px"></div></div>
+  </form>`,
+  `<button class="btn ghost" data-act="close-modal">Отмена</button><button class="btn" id="msgSaveBtn">Отправить председателю</button>`));
+  $("#msgFiles").addEventListener("change",e=>{
+    msgAttachNames=[...e.target.files].map(f=>f.name);
+    $("#msgFileNames").textContent=msgAttachNames.length?"Прикреплено: "+msgAttachNames.join(", "):"";
+  });
+  $("#msgSaveBtn").addEventListener("click",()=>{
+    const f=$("#msgNewForm");clearErrs(f);const fd=new FormData(f);
+    const text=String(fd.get("text")||"").trim();
+    if(text.length<10){fieldErr(f.querySelector("[name=text]"),"Напишите сообщение (минимум 10 символов)");return;}
+    const btn=$("#msgSaveBtn");btn.disabled=true;btn.innerHTML=`<span class="spinner"></span> Отправляем…`;
+    setTimeout(()=>{
+      const m={id:uid("ms"),houseId:curHouseId(),authorId:ME.id,kind:fd.get("kind"),text,status:"new",answer:"",internalNote:"",createdAt:now(),attachments:[...msgAttachNames]};
+      DB.messages.unshift(m);
+      DB.users.filter(u=>u.role==="chair"||u.role==="deputy").forEach(u=>notify(u.id,"Новое сообщение в приёмной от кв. "+(ME.flat||"")+" («"+text.slice(0,50)+"…»)","message",m.id));
+      logEvent("Житель кв. "+(ME.flat||"")+" написал в приёмную председателя",ME.id,false);
+      save();closeWindows();UI.section="reception";renderApp();toast("Сообщение отправлено председателю");
+    },350);
+  });
+}
+
+/* ================= PROFILE ================= */
+function viewProfile(c){
+  const roleName={chair:"Председатель дома",deputy:"Заместитель председателя",resident:ME.isOwner?"Собственник помещения":ME.isRepresentative?"Представитель собственника":"Житель",contractor:"Подрядчик / исполнитель",sysadmin:"Системный администратор платформы"}[ME.role]||ME.role;
+  const prefs=ME.notifPrefs||{agenda:true,news:true,appeals:true};
+  const myVotes=ME.role==="resident"?DB.agendas.flatMap(a=>a.votes.filter(v=>v.userId===ME.id)).length:0;
+  const myAppeals=DB.appeals.filter(a=>a.authorId===ME.id).length;
+  c.innerHTML=`
+  <h2 class="page">Мой профиль</h2>
+  <div class="sub">Учётная запись, привязанные объекты и настройки уведомлений.</div>
+  <div class="two-col" style="margin-top:0">
+    <div class="card"><h3>${esc(ME.name)}</h3>
+      <dl class="kv">
+        <dt>Роль</dt><dd>${esc(roleName)}</dd>
+        ${ME.flat?`<dt>Квартира</dt><dd>№ ${ME.flat} · ${flatStructure(ME)}</dd>`:""}
+        ${ME.role==="contractor"?`<dt>Организация</dt><dd>${esc(contractorById(ME.contractorId)?.name||"—")}</dd>`:""}
+        <dt>Телефон</dt><dd>${esc(ME.phone||"—")}</dd>
+        <dt>Email</dt><dd>${esc(ME.email||"—")}</dd>
+        <dt>Дом</dt><dd>${ME.houseId==="platform"?"вся платформа":esc(curHouse().name)}</dd>
+        <dt>Активность</dt><dd>голосований: ${myVotes} · обращений: ${myAppeals}</dd>
+      </dl>
+    </div>
+    <div class="card"><h3>Настройки уведомлений</h3>
+      <form id="prefForm">
+        <label style="display:flex;gap:10px;align-items:center;margin:10px 0"><input type="checkbox" name="agenda" ${prefs.agenda?"checked":""} style="width:18px;height:18px"> О новых повестках и начале голосований</label>
+        <label style="display:flex;gap:10px;align-items:center;margin:10px 0"><input type="checkbox" name="news" ${prefs.news?"checked":""} style="width:18px;height:18px"> О новостях и объявлениях дома</label>
+        <label style="display:flex;gap:10px;align-items:center;margin:10px 0"><input type="checkbox" name="appeals" ${prefs.appeals?"checked":""} style="width:18px;height:18px"> Об изменениях по моим обращениям и задачам</label>
+        <div class="small muted" style="margin:8px 0 14px">Каналы Telegram/email/Push появятся здесь после подключения интеграций; сейчас уведомления приходят во внутренний центр.</div>
+        <button class="btn block">Сохранить настройки</button>
+      </form>
+    </div>
+  </div>`;
+  $("#prefForm").addEventListener("submit",e=>{
+    e.preventDefault();const fd=new FormData(e.target);
+    ME.notifPrefs={agenda:!!fd.get("agenda"),news:!!fd.get("news"),appeals:!!fd.get("appeals")};
+    save();toast("Настройки уведомлений сохранены");
+  });
+}
+
+/* ================= PLATFORM ADMIN (sysadmin) ================= */
+function viewPlatform(c){
+  const totalUsers=DB.users.length;
+  const openTasks=(DB.tasks||[]).filter(t=>["new","assigned","inprogress"].includes(t.status)).length;
+  c.innerHTML=`
+  <h2 class="page">Платформа ДомСовет</h2>
+  <div class="sub">Административный контур продукта: организации, дома, тарифы, подписки и интеграции. Демо-данные.</div>
+  <div class="grid kpis" style="margin-bottom:16px">
+    <div class="kpi"><div class="label">Организация</div><div class="value" style="font-size:20px;padding-top:6px">Демо-УК «ЖилКомфорт»</div><div class="hint">организация-оператор</div></div>
+    <div class="kpi"><div class="label">Домов в системе</div><div class="value">${DB.houses.length}</div><div class="hint">изолированные пространства</div></div>
+    <div class="kpi"><div class="label">Пользователей</div><div class="value">${totalUsers}</div><div class="hint">председатели, жители, подрядчики</div></div>
+    <div class="kpi"><div class="label">Открытых задач</div><div class="value">${openTasks}</div><div class="hint">по всем домам</div></div>
+  </div>
+  <div class="two-col" style="margin-top:0">
+    <div class="card"><h3>Дома и подписки</h3>
+      <table><thead><tr><th>Дом</th><th>Тариф</th><th>Жителей</th><th>Статус</th></tr></thead><tbody>
+      ${DB.houses.map(h=>`<tr><td><b>${esc(h.name)}</b><div class="tiny muted">${esc(h.address)}</div></td><td>${esc(h.plan||"Демо")}</td><td>${DB.users.filter(u=>u.houseId===h.id&&u.role==="resident").length}</td><td><span class="badge ok">${esc(h.status||"активен")}</span></td></tr>`).join("")}
+      </tbody></table>
+      <h3 style="margin-top:18px">Тарифы (демо)</h3>
+      <div class="small" style="display:grid;gap:7px">
+        <div>🏠 <b>Один дом</b> — 490 ₽/мес: до 100 квартир, базовые модули, новости и обращения.</div>
+        <div>🏘 <b>Несколько домов</b> — от 1 490 ₽/мес: аналитика, помощник, документы.</div>
+        <div>🏢 <b>Управляющая организация</b> — индивидуально: все дома, подрядчики, интеграции и приоритетная поддержка.</div>
+      </div>
+    </div>
+    <div class="card"><h3>Интеграции и журналы</h3>
+      ${[["Внутренние уведомления","активно","ok"],["Telegram Bot API","не подключено"],["Email (SMTP)","не подключено"],["Push-уведомления","не подключено"],["SMS-провайдер","не подключено"]].map(r=>`<div class="row-item" style="cursor:default"><span>${r[0].startsWith("Внутрен")?"🔔":"✉️"}</span><div class="grow"><div class="t" style="font-size:14px">${esc(r[0])}</div></div><span class="badge ${r[2]||"warn"}">${r[1]}</span></div>`).join("")}
+      <div class="small muted" style="margin-top:8px">Фиктивная отправка не имитируется: журнал доставки появится после подключения провайдеров, с повторами при ошибках.</div>
+      <h3 style="margin-top:16px">Последние события системы</h3>
+      ${DB.events.slice(0,6).map(ev=>`<div class="row-item" style="cursor:default"><div class="grow"><div style="font-size:13px">${esc(ev.text)}</div><div class="tiny muted">${fmtDateTime(ev.ts)}${ev.sim?" · демо-симуляция":""}</div></div></div>`).join("")||`<div class="empty">Событий нет</div>`}
+    </div>
+  </div>`;
+}
+
+/* ================= DEMO SCENARIOS 1-4 ================= */
+function simAddVotes(a,forN,againstN,neutralN){
+  const opts=a.options;
+  const oFor=opts.find(o=>/поддерж/i.test(o))||opts[0];
+  const oAg=opts.find(o=>/не поддерж|против/i.test(o))||opts[1]||opts[0];
+  const oNe=opts.find(o=>/воздерж|информац/i.test(o))||opts[opts.length-1];
+  let cands=residents().filter(u=>!voteOf(a,u.id)).sort((x,y)=>stanceWeight(y)-stanceWeight(x));
+  const take=cands.slice(0,forN+againstN+neutralN);
+  let f=0,g=0,n=0;
+  take.forEach(u=>{
+    let ch=null;
+    if(f<forN){ch=oFor;f++;}else if(g<againstN){ch=oAg;g++;}else if(n<neutralN){ch=oNe;n++;}
+    if(ch){a.votes.push({id:uid("vt"),userId:u.id,flat:u.flat,choice:ch,choices:[ch],ts:now(),sim:true});u.lastActiveDays=0;}
+  });
+  return {f,g,n};
+}
+function scen1(){
+  const a={id:uid("ag"),houseId:curHouseId(),title:"Установка видеонаблюдения в подъездах (сценарий № 1)",desc:"Сценарий демонстрации: жители изучают материалы, обсуждают и голосуют. Камеры у входа и у лифта, запись 30 дней.",category:"Безопасность",type:"foragainst",options:["Поддерживаю","Не поддерживаю","Воздержался"],status:"voting",voteKind:"opinion",audience:"Все жители",reason:"В подъезде пропадали вещи из колясочной",solution:"Две IP-камеры, доступ председателю",estimate:86400,initiatorId:ME.id,createdAt:now(),endsAt:now()+7*dayMs,discussionEndsAt:now()+3*dayMs,attachments:["Схема размещения камер.pdf","Коммерческое предложение.pdf"],comments:[],votes:[],history:[{ts:now(),by:ME.id,text:"Повестка создана сценарием № 1 (статус: Голосование открыто)"}]};
+  DB.agendas.unshift(a);
+  notifyAll("Новая повестка: «"+a.title+"». Материалы уже прикреплены","agenda",a.id,ME.id);
+  [["u-kv1","Полностью за, давно пора."],["u-kv5","Прошу уточнить срок хранения записей."],["u-kv2","Есть вариант дешевле?"],["u-kv9","Поддерживаю, если доступ только у председателя."]].forEach(([uidx,tx])=>{
+    const u=userById(uidx);if(u){a.comments.push({id:uid("cm"),userId:u.id,text:tx,ts:now(),sim:true});u.lastActiveDays=0;}
+  });
+  const r=simAddVotes(a,9,2,1);
+  DB.simRuns=(DB.simRuns||0)+1;
+  logEvent("Сценарий № 1: опубликована повестка видеонаблюдения, голоса "+r.f+"/"+r.g+"/"+r.n+" (симуляция)",ME.id,true);
+  save();UI.section="agendas";renderApp();openAgenda(a.id);
+  toast("🧪 Сценарий № 1 выполнен: повестка, комментарии и голоса добавлены");
+}
+function scen2(){
+  const author=userById("u-kv8");
+  const p={id:uid("pr"),houseId:curHouseId(),title:"Предлагаю установить велопарковку",desc:"У нас во дворе велосипеды ставят к перилам и колясочной. Предлагаю велопарковку на 8 мест у торца дома — недорого, а подъезды свободнее.",authorId:"u-kv8",status:"discussion",createdAt:now(),supports:["u-kv16","u-kv19","u-kv6","u-kv3"],reason:"",comments:[{id:uid("cm"),userId:"u-kv16",text:"Поддерживаю, мне как раз некуда ставить велосипед.",ts:now(),sim:true}],history:[{ts:now(),by:"u-kv8",text:"Инициатива создана жителем кв. 8 (сценарий № 2)"}]};
+  DB.proposals.unshift(p);
+  notifyAll("Новая инициатива жителя кв. 8: велопарковка","proposal",p.id,"u-kv8");
+  const a={id:uid("ag"),houseId:curHouseId(),title:"Установка велопарковки во дворе",desc:"Повестка создана из инициативы жителя кв. 8. Варианты размещения: у торца дома или у входа в подвал.",category:"Благоустройство",type:"foragainst",options:["Поддерживаю","Не поддерживаю","Воздержался"],status:"voting",voteKind:"opinion",audience:"Все жители",reason:"Велосипеды мешают в подъезде и колясочной",solution:"Велопарковка на 8 мест у торца дома",estimate:24000,initiatorId:ME.id,createdAt:now(),endsAt:now()+7*dayMs,discussionEndsAt:now()+3*dayMs,attachments:[],comments:[],votes:[],fromProposal:p.id,history:[{ts:now(),by:ME.id,text:"Повестка создана из инициативы «Предлагаю установить велопарковку»"}]};
+  DB.agendas.unshift(a);p.status="agenda";p.agendaId=a.id;
+  const r=simAddVotes(a,7,1,1);
+  DB.simRuns=(DB.simRuns||0)+1;
+  logEvent("Сценарий № 2: инициатива кв. 8 о велопарковке переведена в повестку (симуляция)",ME.id,true);
+  save();UI.section="proposals";renderApp();openProposal(p.id);
+  toast("🧪 Сценарий № 2 выполнен: инициатива → обсуждение → повестка");
+}
+function scen3(){
+  const ap={id:uid("ap"),houseId:curHouseId(),authorId:"u-kv14",category:"Освещение",title:"Не работает освещение в подъезде",desc:"На лестничной площадке 3 этажа не горит свет уже третий день. Вечером темно и страшно ходить.",photo:null,status:"assigned",executor:"«Электромонтаж Ток»",answer:"",priority:"important",place:"Подъезд 2 · этаж 3",deadlineAt:now()+2*dayMs,createdAt:now(),history:[{ts:now(),by:"u-kv14",status:"new",text:"Обращение создано жителем кв. 14 (сценарий № 3)"},{ts:now(),by:ME.id,status:"assigned",text:"Председатель назначил исполнителя: «Электромонтаж Ток»"}]};
+  DB.appeals.unshift(ap);
+  const tk={id:uid("tk"),houseId:curHouseId(),title:"Ремонт освещения на 3 этаже",desc:"Заменить светильник и датчик движения на лестничной площадке 3 этажа.",appealId:ap.id,contractorId:"ct-elec",status:"done",priority:"important",deadlineAt:now()+1*dayMs,createdAt:now(),createdBy:ME.id,executorReport:"Светильник и датчик движения заменены, свет работает. Фото результата приложено к задаче.",photo:null,history:[{ts:now(),by:ME.id,text:"Задача создана из обращения кв. 14 (сценарий № 3)"},{ts:now(),by:ME.id,text:"Исполнитель отметил выполнение и приложил отчёт"}]};
+  DB.tasks.unshift(tk);
+  ap.status="waitconfirm";
+  ap.history.push({ts:now(),by:ME.id,status:"waitconfirm",text:"Исполнитель сообщил о выполнении. Ожидается подтверждение жителя."});
+  notify("u-kv14","По вашему обращению «Не работает освещение в подъезде» исполнитель сообщил о выполнении. Подтвердите результат.","appeal",ap.id);
+  DB.simRuns=(DB.simRuns||0)+1;
+  logEvent("Сценарий № 3: обращение кв. 14 → задача подрядчика → ожидает подтверждения жителя (симуляция)",ME.id,true);
+  save();UI.section="appeals";renderApp();openAppeal(ap.id);
+  toast("🧪 Сценарий № 3 выполнен. Теперь войдите жителем кв. 14 и подтвердите результат");
+}
+function scen4(){
+  DB.finance.unshift({id:uid("fn"),houseId:curHouseId(),type:"expense",category:"Ремонт",amount:48000,desc:"Финансовый отчёт: ремонт освещения подъездов (светильники и датчики)",date:now(),executor:"«Электромонтаж Ток»",docName:"Акт выполненных работ № 4.pdf"});
+  DB.finance.unshift({id:uid("fn"),houseId:curHouseId(),type:"income",category:"Целевые сборы",amount:20000,desc:"Целевой сбор на освещение подъездов",date:now(),executor:"",docName:""});
+  const n={id:uid("nw"),houseId:curHouseId(),authorId:ME.id,category:"Финансовый отчёт",title:"Отчёт о ремонте освещения подъездов",body:"Опубликован финансовый отчёт: целевой сбор 20 000 ₽, фактические работы — 48 000 ₽ (светильники и датчики движения, исполнитель «Электромонтаж Ток»). Разница покрыта из текущего баланса. Детали — в разделе «Финансы», акт — в «Документах».",pinned:false,createdAt:now(),reads:["u-kv1","u-kv3","u-kv9"]};
+  DB.news.unshift(n);
+  notifyAll("Опубликован финансовый отчёт о ремонте освещения","news",n.id,ME.id);
+  DB.simRuns=(DB.simRuns||0)+1;
+  logEvent("Сценарий № 4: опубликован финансовый отчёт о ремонте освещения (симуляция)",ME.id,true);
+  save();UI.section="finance";renderApp();
+  toast("🧪 Сценарий № 4 выполнен: финансовый отчёт опубликован жителям");
+}
+
 /* ================= GLOBAL ACTIONS ================= */
 document.addEventListener("click",async e=>{
   const navEl=e.target.closest("[data-nav]");
@@ -1376,6 +2162,9 @@ document.addEventListener("click",async e=>{
       else if(n.kind==="appeal"&&n.refId){UI.section="appeals";renderApp();openAppeal(n.refId);}
       else if(n.kind==="proposal"&&n.refId){UI.section="proposals";renderApp();openProposal(n.refId);}
       else if(n.kind==="news"&&n.refId){UI.section="news";renderApp();openNews(n.refId);}
+      else if(n.kind==="message"&&n.refId){UI.section="reception";renderApp();openMessage(n.refId);}
+      else if(n.kind==="task"&&n.refId){UI.section="tasks";renderApp();openTask(n.refId);}
+      else if(n.kind==="document"&&n.refId){UI.section="docs";renderApp();openDoc(n.refId);}
       else renderApp();
       break;}
     /* agendas */
@@ -1391,7 +2180,7 @@ document.addEventListener("click",async e=>{
     case "ag-status": {
       stop();const a=DB.agendas.find(x=>x.id===id);const st=al.dataset.st;
       const labels={published:"опубликована",discussion:"переведена в обсуждение",voting:"открыто голосование",completed:"завершено",accepted:"принято",rejected:"отклонено",cancelled:"отменено"};
-      a.status=st;
+      a.status=st;if(!a.history)a.history=[];a.history.push({ts:now(),by:ME.id,text:"Статус изменён на «"+(AG_STATUS[st]?.[0]||st)+"»"});
       if(st==="voting")notifyAll("Началось голосование по повестке «"+a.title+"»","agenda",a.id,ME.id);
       logEvent("Председатель: повестка «"+a.title+"» — "+(labels[st]||st),ME.id,false);
       save();openAgenda(a.id);renderFrame();$("#topTitle").textContent=SECTION_TITLES[UI.section]||"ДомСовет";toast("Статус повестки обновлён");break;}
@@ -1475,6 +2264,59 @@ document.addEventListener("click",async e=>{
     case "new-finance": stop();openNewFinance();break;
     /* crm */
     case "open-crm": stop();openCRM(id);break;
+    /* v2 modules */
+    case "event-filter": stop();UI.eventFilter=al.dataset.f;renderApp();break;
+    case "task-filter": stop();UI.taskStatus=al.dataset.f;renderApp();break;
+    case "open-task": stop();openTask(id);break;
+    case "new-task": stop();openNewTask();break;
+    case "task-from-appeal": stop();closePanel();openNewTask(id);break;
+    case "task-confirm": {
+      stop();const t=(DB.tasks||[]).find(x=>x.id===id);if(!t)break;
+      t.status="confirmed";
+      t.history.push({ts:now(),by:ME.id,text:"Председатель подтвердил выполнение задачи"});
+      if(t.appealId){
+        const ap=DB.appeals.find(a=>a.id===t.appealId);
+        if(ap){ap.status="done";ap.history.push({ts:now(),by:ME.id,status:"done",text:"Задача «"+t.title+"» подтверждена председателем. Ожидается финальное подтверждение жителем или закрытие."});
+          notify(ap.authorId,"По обращению «"+ap.title+"» работы подтверждены председателем.","appeal",ap.id);}
+      }
+      logEvent("Председатель подтвердил выполнение задачи «"+t.title+"»",ME.id,false);
+      save();openTask(t.id);toast("Выполнение задачи подтверждено");break;}
+    case "new-contractor": stop();openNewContractor();break;
+    case "doc-filter": stop();UI.docCat=al.dataset.f;renderApp();break;
+    case "open-doc": stop();openDoc(id);break;
+    case "new-doc": stop();openNewDoc();break;
+    case "doc-new-version": {
+      stop();const d=(DB.documents||[]).find(x=>x.id===id);const inp=$("#docNewVerFile");
+      if(!d||!inp||!inp.files[0]){toast("Выберите файл новой версии",true);break;}
+      const file=inp.files[0];const r=new FileReader();
+      r.onload=()=>{
+        if(!d.history)d.history=[];
+        d.history.push({version:d.version,ts:now(),by:ME.id});
+        d.version=(d.version||1)+1;d.data=String(r.result);d.size="Файл: "+file.name;d.date=now();
+        logEvent("Загружена новая версия документа «"+d.title+"» (v"+d.version+")",ME.id,false);
+        save();openDoc(d.id);toast("Новая версия документа сохранена");
+      };
+      r.readAsDataURL(file);break;}
+    case "asst-q": stop();UI.asstText=al.dataset.q;UI.asstAnswer=assistantAnswer(al.dataset.q);renderApp();break;
+    case "new-message": stop();openNewMessage();break;
+    case "open-message": stop();openMessage(id);break;
+    case "appeal-confirm": {
+      stop();const a=DB.appeals.find(x=>x.id===id);if(!a)break;
+      a.status="closed";
+      a.history.push({ts:now(),by:ME.id,status:"closed",text:"Житель подтвердил, что проблема решена. Обращение закрыто."});
+      DB.users.filter(u=>u.role==="chair"||u.role==="deputy").forEach(u=>notify(u.id,"Житель кв. "+ME.flat+" подтвердил решение по обращению «"+a.title+"»","appeal",a.id));
+      logEvent("Житель кв. "+ME.flat+" подтвердил выполнение по обращению «"+a.title+"»",ME.id,false);
+      save();openAppeal(a.id);toast("Спасибо! Обращение закрыто.");break;}
+    case "appeal-reopen": {
+      stop();const a=DB.appeals.find(x=>x.id===id);if(!a)break;
+      a.status="inwork";
+      a.history.push({ts:now(),by:ME.id,status:"inwork",text:"Житель сообщил, что проблема осталась. Обращение возвращено в работу."});
+      DB.users.filter(u=>u.role==="chair"||u.role==="deputy").forEach(u=>notify(u.id,"Житель кв. "+ME.flat+" сообщил, что проблема осталась («"+a.title+"»)","appeal",a.id));
+      save();openAppeal(a.id);toast("Обращение возвращено в работу");break;}
+    case "scen": {
+      stop();const n=al.dataset.scen;
+      if(n==="1")scen1();else if(n==="2")scen2();else if(n==="3")scen3();else if(n==="4")scen4();
+      break;}
     /* settings */
     case "export-data": stop();if(window.__dsExport)window.__dsExport();toast("Экспорт данных подготовлен");break;
     case "reset-demo": stop();resetDemo();break;
@@ -1485,7 +2327,7 @@ document.addEventListener("click",async e=>{
 loadDB();
 (function init(){
   const sid=sesGet();
-  if(sid){const u=userById(sid);if(u){ME=u;renderApp();return;}}
+  if(sid){const u=userById(sid);if(u){ME=u;UI.house=(u.houseId&&u.houseId!=="platform")?u.houseId:null;if(u.role==="sysadmin")UI.section="platform";renderApp();return;}}
   renderLogin();
 })();
 </script>
